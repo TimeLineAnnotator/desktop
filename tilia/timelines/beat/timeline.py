@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import itertools
 import math
-from bisect import bisect
+from bisect import bisect, bisect_left
 from collections.abc import Iterator
 from contextlib import contextmanager
 from enum import Enum
@@ -802,7 +802,12 @@ class BeatTimeline(Timeline):
             raise ValueError(f'No beat with index "{beat_index}" at {self}.')
 
     def get_beat_index(self, beat: Beat) -> int:
-        return self.components.index(beat)
+        beats = self.component_manager._components
+        index = bisect_left(beats, beat.time, key=lambda b: b.time)
+        if index < len(beats) and beats[index] is beat:
+            return index
+        # Beats can share a time, e.g. after dragging one onto another.
+        return beats.index(beat)
 
     def propagate_measure_number_change(self, start_index: int):
         for j in range(len(self.measure_numbers[start_index + 1 :])):
