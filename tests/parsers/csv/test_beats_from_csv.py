@@ -1,3 +1,4 @@
+from contextlib import suppress
 from pathlib import Path
 from unittest.mock import mock_open, patch
 
@@ -267,3 +268,35 @@ class TestNoValidRows:
         commands.execute("media.seek", 2)
         commands.execute("timeline.beat.add")
         assert len(beat_tlui) == 2
+
+
+def test_failed_import_leaves_timeline_usable(beat_tlui):
+    # An infinite time makes the import raise. What matters here is the state
+    # of the beats imported before it.
+    with suppress(Exception):
+        import_from_csv("beat", "time", "time\n1\n2\n3\n4\n5\ninf")
+
+    assert beat_tlui.timeline.beats_in_measure == [4, 1]
+    assert [
+        (
+            beat.metric_position.measure,
+            beat.metric_position.beat,
+            beat.is_first_in_measure,
+        )
+        for beat in beat_tlui.timeline
+    ] == [(1, 1, True), (1, 2, False), (1, 3, False), (1, 4, False), (2, 1, True)]
+
+
+# Guards against the import going quadratic again: when it recalculated
+# measures for every row, 1000 beats took about 50 s.
+@pytest.mark.timeout(10)
+def test_import_many_beats_from_csv(beat_tlui, tilia_state):
+    tilia_state.set_duration(1000, scale_timelines="no")
+    data = "time\n" + "\n".join(str(i) for i in range(1000))
+
+    with undoable():
+        success, errors = import_from_csv("beat", "time", data)
+
+    assert success
+    assert errors == []
+    assert len(beat_tlui) == 1000
