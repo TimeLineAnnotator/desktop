@@ -47,10 +47,11 @@ from collections.abc import (
     Iterator,
     Mapping,
     Sequence,
+    Set,
 )
 from dataclasses import dataclass
 from types import ModuleType
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 import webcolors
 
@@ -194,18 +195,10 @@ class _AtOdds:
     def __iter__(self) -> Iterator[str]:
         raise NotImplementedError
 
-    def __len__(self) -> int:
-        raise NotImplementedError
-
-    def __contains__(self, other: object) -> bool:
-        raise NotImplementedError
-
-    def naming(self, limit: int, named: Collection[str]) -> tuple[list[str], int]:
+    def naming(self, limit: int, named: Set[str]) -> tuple[list[str], int]:
         """The first `limit` of them that aren't in `named`, and how many more
         aren't."""
-        left = (other for other in self if other not in named)
-        kept = list(itertools.islice(left, limit))
-        return kept, len(self) - sum(other in self for other in named) - len(kept)
+        raise NotImplementedError
 
 
 class Outcome(tuple[bool, str]):
@@ -268,7 +261,8 @@ class Outcome(tuple[bool, str]):
         listing them gives it, but in far less time where they are thousands."""
         others = self._others
         if isinstance(others, _AtOdds):
-            kept, more = others.naming(limit, named)
+            names = named if isinstance(named, Set) else set(named)
+            kept, more = others.naming(limit, names)
             return kept, more, True
         left = [other for other in others if other not in named]
         return left[:limit], max(0, len(left) - limit), len(others) > 0
@@ -349,12 +343,13 @@ def _first_and_rest(
     it, each check made once. The first check is that the times are numbers and the
     texts text: when it finds one that isn't, the others, which compare them, aren't
     made."""
-    for at, check in enumerate(checks):
+    for check in checks:
         broken = check()
         if broken is not None and not broken:
-            if not every or at == 0:
+            if not every or check is checks[0]:
                 return broken, ()
-            later = (later_check() for later_check in checks[at + 1 :])
+            after = checks[checks.index(check) + 1 :]
+            later = (later_check() for later_check in after)
             return broken, tuple(o for o in later if o is not None and not o)
     return None, ()
 
@@ -810,10 +805,15 @@ def check_timeline(
     Rather than compare each component with every other one, it finds those
     whose rules a component could break: the points at its time, the
     hierarchies that overlap it (by the order of their starts), the ranges that
-    come next in its row. So n components take about n log n, plus the others
-    found. Where they are many, as when thousands are at one time, an outcome finds
-    them only as they are asked for (`Outcome.others`), but an import's finds them
-    all: its components are checked with those kept so far, not with every one.
+    come next in its row. So n components take about n log n, plus the others found,
+    where few hierarchies overlap. Where many are at one time, or follow one in its
+    row, the group they are in is found, and each told from it. A hierarchy that
+    overlaps many others is compared with each, until there are enough such
+    hierarchies that they are told sooner from sets of bits, 64 of them at a time
+    (`_Others._many_overlapping`): n that all cross each other take time in proportion to n²,
+    by a small factor. An outcome finds the others it is about only as they are asked
+    for (`Outcome.others`), but an import's finds them all: its components are checked
+    with those kept so far, not with every one.
     """
     if skip_broken and every_rule:
         raise ValueError("every_rule is for a timeline checked with every component")
@@ -1308,22 +1308,34 @@ class _Kinds:
 # Thousands at odds with each other are too many to list for each of them, so past
 # this many, they are found together: as a group they are in, or as a set of bits.
 _FEW_OTHERS = 32
+# A hierarchy that overlaps more than `_FEW_OTHERS` others, and more than this part of
+# all, is told from sets of bits, which then takes less time than comparing it with
+# each; and that many times the hierarchies there are is how many comparisons, for
+# such hierarchies, are made one by one before the sets are: about as many as making
+# them takes.
+_CROWD = 800
+_BY_ONE = 4
 
 
 class _Ids:
-    """Components' ids, and the place of each, looked up as they are asked for."""
+    """Components' ids as they were when they were checked, and the place of each,
+    looked up when it is asked for: what is found later is of the components checked,
+    and keeps none of them."""
 
     def __init__(self, components: Sequence[tla.Component]) -> None:
-        self._components = components
-        self._places: dict[str, int] | None = None
+        self._ids = [component.id for component in components]
+        self._places: dict[Any, int] | None = None
 
     def of(self, place: int) -> str:
-        return self._components[place].id
+        return self._ids[place]
 
     def place(self, id_: object) -> int | None:
         if self._places is None:
-            self._places = {c.id: place for place, c in enumerate(self._components)}
-        return self._places.get(cast(str, id_))
+            self._places = {id_: place for place, id_ in enumerate(self._ids)}
+        try:
+            return self._places.get(id_)
+        except TypeError:  # not hashable, so no component's
+            return None
 
 
 class _InGroup(_AtOdds):
@@ -1340,10 +1352,13 @@ class _InGroup(_AtOdds):
     def __iter__(self) -> Iterator[str]:
         return (self._ids.of(other) for other in self._group if other != self._place)
 
-    def __len__(self) -> int:
-        return len(self._group) - self._holds(self._place)
+    def naming(self, limit: int, named: Set[str]) -> tuple[list[str], int]:
+        left = (other for other in self if other not in named)
+        kept = list(itertools.islice(left, limit))
+        gone = sum(self._is_other(other) for other in named)
+        return kept, len(self._group) - self._holds(self._place) - gone - len(kept)
 
-    def __contains__(self, other: object) -> bool:
+    def _is_other(self, other: str) -> bool:
         place = self._ids.place(other)
         return place is not None and place != self._place and self._holds(place)
 
@@ -1369,21 +1384,11 @@ class _Crossing(_AtOdds):
             if digit == "1"
         )
 
-    def __len__(self) -> int:
-        return self._mask.bit_count()
-
-    def _bit(self, other: object) -> int | None:
-        place = self._ids.place(other)
-        return None if place is None else self._crossings.bits.get(place)
-
-    def __contains__(self, other: object) -> bool:
-        bit = self._bit(other)
-        return bit is not None and bool(self._mask >> bit & 1)
-
-    def naming(self, limit: int, named: Collection[str]) -> tuple[list[str], int]:
+    def naming(self, limit: int, named: Set[str]) -> tuple[list[str], int]:
         left = self._mask
         for other in named:
-            bit = self._bit(other)
+            place = self._ids.place(other)
+            bit = None if place is None else self._crossings.bits.get(place)
             if bit is not None:
                 left &= ~(1 << bit)
         more = left.bit_count()
@@ -1464,37 +1469,46 @@ class _Crossings:
         bit = self.bits[place]
         start, end = self._start_ranks[bit], self._end_ranks[bit]
         level = self._level_ranks[bit]
-        crossed = self._starts.below(self._before[end]) & ~self._ends.below(
-            self._after[start]
-        )
+        # `a ^ (a & b)` is `a & ~b`, which takes several times as long.
+        crossed = self._starts.below(self._before[end])
+        crossed ^= crossed & self._ends.below(self._after[start])
         if level < self._top_level:  # those it lies inside, at a higher level
-            crossed &= ~(
-                self._starts.below(self._after[start])
-                & ~self._ends.below(self._before[end])
-                & ~self._levels.below(level + 1)
-            )
+            inside = self._starts.below(self._after[start])
+            inside ^= inside & self._ends.below(self._before[end])
+            inside ^= inside & self._levels.below(level + 1)
+            crossed ^= crossed & inside
         if level > 0:  # those that lie inside it, at a lower level
-            crossed &= ~(
-                ~self._starts.below(self._before[start])
-                & self._ends.below(self._after[end])
-                & self._levels.below(level)
-            )
-        return crossed & ~(1 << bit)
+            around = self._ends.below(self._after[end])
+            around ^= around & self._starts.below(self._before[start])
+            crossed ^= crossed & around & self._levels.below(level)
+        return crossed ^ (crossed & 1 << bit)
 
 
 class _Below:
     """Which of some items have a rank below a number, as an integer with a bit for
-    each item: the first of them, in the order of their ranks, a mark every few of
-    them made in advance."""
+    each item: the first of them, in the order of their ranks, made in advance for
+    each rank there is, where they are few, as levels are, or for a mark every few
+    of them."""
 
     def __init__(self, ranks: Sequence[int]) -> None:
         self._items = sorted(range(len(ranks)), key=ranks.__getitem__)
         self._ranks = [ranks[item] for item in self._items]
+        self._bytes = (len(ranks) + 7) // 8
         # More between marks for more of them, so that the marks don't take more
         # memory than a file of so many would.
         self._step = max(8, len(ranks) // 2048)
         self._marks = [0]
-        mask = 0
+        self._at_ranks: list[int] | None = None
+        self._distinct = sorted(set(ranks))
+        mask, done = 0, 0
+        if len(self._distinct) <= 64:
+            self._at_ranks = [0]
+            for rank in self._distinct:
+                while done < len(self._items) and self._ranks[done] == rank:
+                    mask |= 1 << self._items[done]
+                    done += 1
+                self._at_ranks.append(mask)
+            return
         for done, item in enumerate(self._items, 1):
             mask |= 1 << item
             if done % self._step == 0:
@@ -1502,10 +1516,18 @@ class _Below:
 
     def below(self, rank: int) -> int:
         """The items whose rank is below `rank`."""
+        if self._at_ranks is not None:
+            return self._at_ranks[bisect.bisect_left(self._distinct, rank)]
         count = bisect.bisect_left(self._ranks, rank)
         mark = count // self._step
+        rest = self._items[mark * self._step : count]
         mask = self._marks[mark]
-        for item in self._items[mark * self._step : count]:
+        if len(rest) > 12:  # quicker than as many ors, of integers this long
+            bits = bytearray(self._bytes)
+            for item in rest:
+                bits[item >> 3] |= 1 << (item & 7)
+            return mask | int.from_bytes(bits, "little")
+        for item in rest:
             mask |= 1 << item
         return mask
 
@@ -1533,6 +1555,10 @@ class _Others:
         self._rows = _ByValue()  # each row's ranges, as (start, place), by start
         self._ids = _Ids(components)
         self._following: dict[int, list[int]] = {}  # by the first that follows
+        # How many others are many (`_many_overlapping`), and how many comparisons are still to
+        # be made one by one, with hierarchies that overlap many.
+        self._crowd = max(_FEW_OTHERS, len(self._spans) // _CROWD)
+        self._by_one = _BY_ONE * len(self._spans)
         self._crossings: _Crossings | None = None
 
     def add(self, place: int) -> None:
@@ -1600,15 +1626,18 @@ class _Others:
         start, end, level = attrs.get("start"), attrs.get("end"), attrs.get("level")
         if not (_is_number(start) and _is_number(end)):
             return ()
-        group = self._at_place.get((start, end, level))
-        places = set(self._in_group(SAME_PLACE, group, place, at_odds))
+        same = self._at_place.get((start, end, level))
+        if len(same) > _FEW_OTHERS:
+            same = self._in_group(SAME_PLACE, same, place, at_odds)
+        overlapping = self._spans.overlapping(
+            start, end, _FEW_OTHERS if self._every else None
+        )
+        if overlapping is None:
+            overlapping = self._many_overlapping(start, end)
+        if overlapping is not None:
+            return {*same, *overlapping}
+        places = set(same)
         if self._crossings is None:
-            overlapping = self._spans.overlapping(
-                start, end, _FEW_OTHERS if self._every else None
-            )
-            if overlapping is not None:
-                places.update(overlapping)
-                return places
             self._crossings = _Crossings(self._components)
         if _is_comparable(level):
             crossed = self._crossings.crossed_by(place)
@@ -1618,12 +1647,34 @@ class _Others:
                 at_odds[CROSSING] = _Crossing(place, self._crossings, self._ids)
         return places
 
+    def _many_overlapping(self, start: float, end: float) -> list[int] | None:
+        """The hierarchies a hierarchy from `start` to `end` overlaps, more than a few
+        of them, to be compared with it one by one; or None, where they are many, and
+        the sets of bits of `_Crossings` tell sooner which of them it crosses.
+
+        They are many when they are more than `_crowd`. Making the sets takes time,
+        about as long as comparing a hierarchy with each of `_by_one`, so as many
+        comparisons are made first with those that overlap many: few of them, such as
+        one over all the others, never need the sets."""
+        if self._spans.about(start, end) <= self._crowd:
+            # The count is of the starts and the ends alone, which one that ends
+            # before it starts sets wrong.
+            overlapping = self._spans.overlapping(start, end, 4 * self._crowd)
+            if overlapping is not None:
+                return overlapping
+        if self._crossings is None and self._by_one > 0:
+            overlapping = self._spans.overlapping(start, end, self._by_one)
+            if overlapping is not None:
+                self._by_one -= len(overlapping)
+                return overlapping
+        return None
+
     def _next_ranges(
         self, attrs: Mapping[str, Any], start: float, at_odds: dict[str, _AtOdds]
     ) -> Iterable[int]:
         """The ranges of the row that start first after `start`, which `_joined`
-        could name: all, or, when they are many, the first and the one it joins, if
-        it is one of them, with all of them among `at_odds`."""
+        could name: all, or, when they are many, the first and the one it joins, with
+        all of them among `at_odds`."""
         starts = self._rows.get(attrs.get("row_id"))
         first, stop = _next_starts(starts, start)
         if not self._every or stop - first <= _FEW_OTHERS:
@@ -1632,12 +1683,10 @@ class _Others:
         group = self._following.get(head)
         if group is None:
             group = self._following[head] = [other for _, other in starts[first:stop]]
-        at_odds[BAD_JOIN] = in_group = _InGroup(group, -1, self._ids)
-        joined = attrs["joined_right"]
-        target = self._ids.place(joined) if isinstance(joined, str) else None
-        if target is not None and joined in in_group:
-            return {head, target}
-        return {head}
+        at_odds[BAD_JOIN] = _InGroup(group, -1, self._ids)
+        # What it joins too, which makes no difference when it isn't one of them.
+        target = self._ids.place(attrs["joined_right"])
+        return {head} if target is None else {head, target}
 
 
 class _Found:
@@ -1658,9 +1707,10 @@ class _Found:
         return iter(self._others)
 
     def complete(self, outcome: Outcome) -> Outcome:
-        """`outcome` with all its others, where its rule was given only some."""
+        """`outcome` with all its others, where its rule was given only some. One
+        that names none, having been given only those, has none."""
         at_odds = self._at_odds.get(outcome.code)
-        if at_odds is None:
+        if at_odds is None or not outcome._others:
             return outcome
         return Outcome(outcome.ok, outcome.reason, at_odds, outcome.code, outcome.about)
 
@@ -1727,12 +1777,26 @@ class _Spans:
         )
         self._starts = [start for start, _, _ in spans]
         self._ends = [end for _, end, _ in spans]
+        self._sorted_ends: list[float] | None = None  # when `about` asks
         self._places = [place for _, _, place in spans]
         self._leaf_of = {place: leaf for leaf, place in enumerate(self._places)}
         self._leaves = 1 << max(len(spans) - 1, 0).bit_length()
         # Node 1 is the root, node n's children are 2n and 2n + 1, and the
         # leaves come last, in the starts' order.
         self._latest: list[float] = [-math.inf] * (2 * self._leaves)
+
+    def __len__(self) -> int:
+        return len(self._starts)
+
+    def about(self, start: float, end: float) -> int:
+        """About how many of the hierarchies, all of them added, start before `end`
+        and end after `start`, by the order of their starts and that of their ends:
+        as many as `overlapping` gives but for those that end before they start."""
+        if self._sorted_ends is None:
+            self._sorted_ends = sorted(self._ends)
+        return bisect.bisect_left(self._starts, end) - bisect.bisect_right(
+            self._sorted_ends, start
+        )
 
     def add(self, place: int) -> None:
         leaf = self._leaf_of.get(place)

@@ -7,10 +7,12 @@ what the rules' own functions give, each component checked with every other one.
 
 import collections
 import copy
+import gc
 import math
 import pickle
 import random
 import sys
+import weakref
 
 import pytest
 
@@ -22,6 +24,9 @@ ROWS = [{"id": "Ab12Cd", "name": "Strings"}, {"id": "Ef34Gh", "name": "Winds"}]
 
 # So that the few ones compared one by one are none, few or many of a timeline's.
 FEW = pytest.mark.parametrize("few", [0, 1, 4, 32])
+# Whether those that overlap too many are compared one by one first, or told at once
+# from sets of bits.
+BY_ONE = pytest.mark.parametrize("by_one", [0, 4], ids=["in sets", "one by one"])
 
 
 def component(kind, n, **attrs):
@@ -193,15 +198,29 @@ class TestCrossings:
                 1 << item for item, at in enumerate(ranks) if at < rank
             )
 
+    def test_those_of_many_ranks_are_told_from_the_marks_between_them(self):
+        # So many that more than a few fall between two marks.
+        rng = random.Random(1)
+        ranks = [rng.randrange(2000) for _ in range(60_000)]
+        below = rules._Below(ranks)
+        assert below._step > 24
+
+        for rank in rng.sample(range(2001), 12):
+            assert below.below(rank) == sum(
+                1 << item for item, at in enumerate(ranks) if at < rank
+            )
+
 
 class TestOthers:
     @FEW
+    @BY_ONE
     @pytest.mark.parametrize("skip_broken", [False, True], ids=["read", "imported"])
     @pytest.mark.parametrize("kind", ["marker", "beat", "hierarchy", "range"])
     def test_they_are_what_the_functions_find_on_random_timelines(
-        self, kind, skip_broken, few, monkeypatch
+        self, kind, skip_broken, few, by_one, monkeypatch
     ):
         monkeypatch.setattr(rules, "_FEW_OTHERS", few)
+        monkeypatch.setattr(rules, "_BY_ONE", by_one)
         for seed in range(40):
             components = random_timeline(kind, seed)
 
@@ -213,12 +232,14 @@ class TestOthers:
             }, seed
 
     @FEW
+    @BY_ONE
     @pytest.mark.parametrize("kind", ["marker", "hierarchy", "range"])
-    def test_every_rule_names_the_same_others(self, kind, few, monkeypatch):
+    def test_every_rule_names_the_same_others(self, kind, few, by_one, monkeypatch):
         everything = [
             at_once(random_timeline(kind, s), every_rule=True) for s in range(30)
         ]
         monkeypatch.setattr(rules, "_FEW_OTHERS", few)
+        monkeypatch.setattr(rules, "_BY_ONE", by_one)
 
         for seed, expected in enumerate(everything):
             found = at_once(random_timeline(kind, seed), every_rule=True)
@@ -268,9 +289,11 @@ class TestOthers:
 
 class TestNaming:
     @FEW
+    @BY_ONE
     @pytest.mark.parametrize("kind", ["beat", "hierarchy", "range"])
-    def test_it_gives_what_listing_them_gives(self, kind, few, monkeypatch):
+    def test_it_gives_what_listing_them_gives(self, kind, few, by_one, monkeypatch):
         monkeypatch.setattr(rules, "_FEW_OTHERS", few)
+        monkeypatch.setattr(rules, "_BY_ONE", by_one)
         for seed in range(25):
             rng = random.Random(f"naming {kind} {seed}")
             components = random_timeline(kind, seed)
@@ -291,7 +314,8 @@ class TestNaming:
     @pytest.mark.parametrize(
         "components", [at_one_time(200), all_crossing(200), joined_to_many(200)]
     )
-    def test_it_lists_no_more_than_it_gives(self, components):
+    def test_it_lists_no_more_than_it_gives(self, components, monkeypatch):
+        monkeypatch.setattr(rules, "_BY_ONE", 0)
         found = at_once(components, every_rule=True)
 
         for c in found.values():
@@ -304,6 +328,29 @@ class TestNaming:
             assert isinstance(c.outcome._others, rules._AtOdds)
             assert len(kept) + more == len(c.outcome.others)
             assert not isinstance(c.outcome._others, rules._AtOdds)
+
+    @pytest.mark.parametrize(
+        "components",
+        [
+            at_one_time(60),
+            all_crossing(60),
+            [hierarchy(n, 0.0, 10.0) for n in range(60)],
+        ],
+        ids=["at one time", "all crossing", "at one place"],
+    )
+    @BY_ONE
+    def test_an_id_named_twice_is_counted_out_once(
+        self, components, by_one, monkeypatch
+    ):
+        monkeypatch.setattr(rules, "_BY_ONE", by_one)
+        ids = [c.id for c in components]
+        for c in at_once(components, every_rule=True).values():
+            for named in ([ids[1], ids[1]], (ids[1], ids[2], ids[1], "nope", "nope")):
+                kept, more, any_others = c.outcome.naming(10, named)
+
+                left = [other for other in c.outcome.others if other not in named]
+                assert (kept, more) == (left[:10], max(0, len(left) - 10))
+                assert any_others is True
 
     def test_one_named_by_another_is_counted_out(self):
         beats = at_one_time(60)
@@ -341,6 +388,99 @@ class TestOutcomesFoundAsAskedFor:
         assert one.outcome == many["beat0"].outcome
         assert (one.outcome.code, one.outcome.ok) == (rules.SAME_TIME, False)
         assert two.outcome.others == ("beat0",)
+
+    @pytest.mark.parametrize(
+        "components", [at_one_time(60), all_crossing(60), joined_to_many(60)]
+    )
+    @BY_ONE
+    def test_they_name_those_checked_whatever_becomes_of_them(
+        self, components, by_one, monkeypatch
+    ):
+        monkeypatch.setattr(rules, "_BY_ONE", by_one)
+        expected = {
+            id_: told(c.outcome)
+            for id_, c in at_once(copy.deepcopy(components), every_rule=True).items()
+        }
+        components = copy.deepcopy(components)
+        found = at_once(components, every_rule=True)
+
+        for n, c in enumerate(components):
+            c.id = f"other{n}"
+            c.attrs.clear()
+
+        assert {id_: told(c.outcome) for id_, c in found.items()} == expected
+
+    @pytest.mark.parametrize(
+        "components", [at_one_time(60), all_crossing(60), joined_to_many(60)]
+    )
+    def test_they_keep_none_of_the_components(self, components, monkeypatch):
+        monkeypatch.setattr(rules, "_BY_ONE", 0)
+        components = copy.deepcopy(components)
+        references = [weakref.ref(c) for c in components]
+        first = next(
+            c.outcome
+            for c in at_once(components, every_rule=True).values()
+            if not c.outcome
+        )
+        del components
+        gc.collect()
+
+        assert not any(reference() for reference in references)
+        # And it finds its others, none of which is needed for that.
+        assert len(first.others) >= 1
+
+    def test_an_outcome_whose_rule_names_none_gets_none(self):
+        # A row id that isn't equal to itself: what joins it finds no range that
+        # follows in its row.
+        nan = math.nan
+        joining = [
+            component("range", n, start=0.0, end=1.0, row_id=nan, joined_right="x")
+            for n in range(3)
+        ]
+        following = [
+            component("range", 3 + n, start=1.0, end=2.0, row_id=nan) for n in range(50)
+        ]
+
+        found = at_once(joining + following, every_rule=True)
+
+        for c in joining:
+            checked = found[c.id]
+            (join,) = [
+                outcome
+                for outcome in (checked.outcome, *checked.also)
+                if outcome.code == rules.BAD_JOIN
+            ]
+            assert "last range of row" in join.reason
+            assert join.others == ()
+
+    def test_ids_that_are_not_text_are_found_like_others(self):
+        components = [
+            component(
+                "range", n, start=0.0, end=1.0, row_id="Ab12Cd", joined_right=n + 60
+            )
+            for n in range(3)
+        ] + [
+            component("range", 60 + n, start=1.0, end=2.0, row_id="Ab12Cd")
+            for n in range(60)
+        ]
+        for n, c in enumerate(components):
+            c.id = n if n < 3 else 60 + n - 3
+
+        found = at_once(components, every_rule=True)
+
+        for id_, outcome in by_the_functions(components, False).items():
+            assert told(found[id_].outcome) == told(outcome)
+
+    @pytest.mark.parametrize("joined", [["x"], {"a": 1}, None, 5.5])
+    def test_a_join_that_no_id_can_be_is_just_not_one(self, joined):
+        components = joined_to_many(60)
+        for c in components[:60]:
+            c.attrs["joined_right"] = joined
+
+        found = at_once(components, every_rule=True)
+
+        for id_, outcome in by_the_functions(components, False).items():
+            assert told(found[id_].outcome) == told(outcome)
 
 
 class TestWhatIsCompared:
@@ -387,29 +527,109 @@ class TestWhatIsCompared:
 
         at_once(components, every_rule=True)
 
-        # A few for each hierarchy, where `every_rule` checks it twice at most.
-        assert compared["times"] <= 2 * len(components) * (rules._FEW_OTHERS + 1)
+        # Those compared one by one before the sets are made, and one or two, for
+        # each hierarchy, of those they name.
+        assert compared["times"] <= (rules._BY_ONE + 2) * len(components)
 
-    def test_the_hierarchies_that_cross_are_looked_for_one_by_one_until_they_are_many(
+    def test_the_hierarchies_that_cross_are_compared_one_by_one_until_they_are_many(
         self, monkeypatch
     ):
-        looked = []
-        overlapping = rules._Spans.overlapping
+        looked, made = [], []
+        overlapping, crossings = rules._Spans.overlapping, rules._Crossings
 
         def counted(self, start, end, most=None):
-            looked.append(start)
+            looked.append(most)
             return overlapping(self, start, end, most)
 
+        def made_once(components):
+            made.append(1)
+            return crossings(components)
+
         monkeypatch.setattr(rules._Spans, "overlapping", counted)
+        monkeypatch.setattr(rules, "_Crossings", made_once)
 
         at_once(all_crossing(400), every_rule=True)
 
-        # The first overlaps more than a few. The others are told without it.
-        assert len(looked) == 1
+        # Each overlaps all 400, more than the few that are looked at first. Until
+        # they have been compared with 4 times 400 of them, 4 are, and the sets are
+        # made once; the others are told without looking at all.
+        assert [most for most in looked if most != rules._FEW_OTHERS] == [
+            (rules._BY_ONE - n) * 400 for n in range(rules._BY_ONE)
+        ]
+        assert made == [1]
 
-    def test_no_set_of_the_hierarchies_one_crosses_is_kept(self):
+    @pytest.mark.parametrize("first", [True, False], ids=["over first", "over last"])
+    def test_one_hierarchy_over_the_others_needs_no_sets(self, first, monkeypatch):
+        # It is compared with all of them, as the few that overlap many are, once.
+        over = hierarchy(0, 0.0, 60.0, level=2)
+        others = [hierarchy(n, n / 100, (n + 1) / 100) for n in range(1, 1001)]
+        told_one_by_one([over, *others] if first else [*others, over], monkeypatch)
+
+    def test_a_tree_of_hierarchies_needs_no_sets(self, monkeypatch):
+        # Four levels, each hierarchy split in ten at the level below.
+        tree = []
+        spans = [(0.0, 60.0)]
+        for level in (4, 3, 2, 1):
+            tree += [
+                hierarchy(len(tree) + n, s, e, level) for n, (s, e) in enumerate(spans)
+            ]
+            spans = [
+                (s + (e - s) * part / 10, s + (e - s) * (part + 1) / 10)
+                for s, e in spans
+                for part in range(10)
+            ]
+        assert len(tree) == 1111
+
+        told_one_by_one(tree, monkeypatch)
+        told_one_by_one(tree[::-1], monkeypatch)
+
+    def test_those_that_overlap_few_are_still_compared_one_by_one_once_sets_are_made(
+        self, monkeypatch
+    ):
+        asked = []
+        crossed_by = rules._Crossings.crossed_by
+
+        def counted(self, place):
+            asked.append(place)
+            return crossed_by(self, place)
+
+        monkeypatch.setattr(rules._Crossings, "crossed_by", counted)
+        monkeypatch.setattr(rules, "_BY_ONE", 0)
+        crowd = all_crossing(100)
+        apart = [
+            hierarchy(100 + n, 40 + n / 50, 40 + (n + 0.5) / 50) for n in range(50)
+        ]
+
+        found = at_once(crowd + apart, every_rule=True)
+
+        assert found[apart[0].id].outcome
+        assert set(asked) == set(range(100))
+
+    def test_hierarchies_that_overlap_few_are_not_counted(self, monkeypatch):
+        # The short look at them says so already.
+        def about(self, start, end):
+            raise AssertionError("they were counted")
+
+        monkeypatch.setattr(rules._Spans, "about", about)
+        flat = [hierarchy(n, n / 100, (n + 1) / 100) for n in range(1000)]
+
+        found = at_once(flat, every_rule=True)
+
+        assert all(c.outcome for c in found.values())
+
+    def test_one_that_overlaps_less_than_a_part_of_them_is_compared_one_by_one(
+        self, monkeypatch
+    ):
+        # Each is inside all those before it, which is as many as 60 of them are.
+        monkeypatch.setattr(rules, "_CROWD", 1)
+        monkeypatch.setattr(rules, "_BY_ONE", 0)
+        told_one_by_one(each_inside_the_last(60), monkeypatch)
+
+    def test_no_set_of_the_hierarchies_one_crosses_is_kept(self, monkeypatch):
         # A set for each of them would take a bit for each pair.
+        monkeypatch.setattr(rules, "_BY_ONE", 0)
         for c in at_once(all_crossing(3000), every_rule=True).values():
+            c.outcome.naming(10)
             for held in vars(c.outcome._others).values():
                 assert sys.getsizeof(held) < 200
 
@@ -432,3 +652,16 @@ class TestWhatIsCompared:
         assert {len(outcome.others) for outcome in firsts} == {300}
         # ...and none of them was given all.
         assert max(given) <= rules._FEW_OTHERS + 2
+
+
+def told_one_by_one(components, monkeypatch):
+    """Checks that a timeline that breaks no rule is told without the sets of bits."""
+
+    def made(components):
+        raise AssertionError("the sets of bits were made")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(rules, "_Crossings", made)
+        found = at_once(components, every_rule=True)
+
+    assert all(c.outcome for c in found.values())
