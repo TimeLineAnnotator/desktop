@@ -12,19 +12,28 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from time import monotonic
+from typing import NamedTuple
 from unittest.mock import patch
 
 import pytest
+from PySide6.QtCore import QTimer
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QWidget
 
-from tests.mock import Serve, ServeSequence
+from tests.mock import PatchPost, Serve, ServeSequence
 from tests.utils import load_youtube_media
 from tilia.constants import DURATION_JITTER_TOLERANCE
+from tilia.errors import OPEN_FILE_PROBLEMS
 from tilia.file import autosave
 from tilia.media.player.base import Player
 from tilia.requests import Get, Post, get, post
 from tilia.timelines.marker.timeline import MarkerTimeline
 from tilia.ui import commands
 from tilia.ui.coords import time_x_converter
+from tilia.ui.dialogs import problems
+from tilia.ui.format import format_media_time
+from tilia.ui.strings import SCALE_TIMELINE_PROMPT
 from tilia.ui.timelines.marker.timeline import MarkerTimelineUI
 from tilia_core import tla
 
@@ -136,6 +145,15 @@ def audio(qtui, tilia, tls):
             tilia.player.destroy()
             tilia.player = player
         yield
+
+
+@pytest.fixture(autouse=True)
+def started(qtui):
+    """TiLiA's window, shown, as it is once TiLiA has started: what TiLiA asks once a
+    file is open waits for it to show (TestAFileNamedAsTiliaStarts)."""
+    qtui.main_window.show()
+    yield
+    qtui.main_window.hide()
 
 
 def a_file(folder: Path, media_path: str = LINK, length: float | None = STORED) -> Path:
@@ -692,6 +710,361 @@ class TestALocalFilesLengthAsItOpens:
         assert not tilia.is_file_modified()
         assert save()
         assert path.read_bytes() == before
+
+
+class Shown(NamedTuple):
+    """A dialog as it showed: its title and text, whether TiLiA's window had shown,
+    and the titles of the other dialogs shown with it."""
+
+    title: str
+    text: str
+    over_window: bool
+    with_others: list[str]
+
+
+class _Person:
+    """Someone at TiLiA. From the event loop, closes each dialog TiLiA shows `hold_ms`
+    after it shows, answering yes to a question, and does `on_show`, if given, with
+    each as it shows. Notes each as it shows (`seen`)."""
+
+    def __init__(self, window: QWidget, hold_ms: int = 0, on_show=None) -> None:
+        self.window = window
+        self.hold_ms = hold_ms
+        self.on_show = on_show
+        self.seen: list[Shown] = []
+        self._shown_at: list[tuple[QWidget, float]] = []
+        self._timer = QTimer()
+        self._timer.setInterval(10)
+        self._timer.timeout.connect(self._look)
+
+    def __enter__(self) -> _Person:
+        self._timer.start()
+        return self
+
+    def __exit__(self, *_) -> None:
+        # A dialog still to come is closed too.
+        self.wait_for(len(self.seen))
+        self._timer.stop()
+
+    def wait_for(self, count: int, timeout_s: float = 3.0) -> None:
+        """Lets TiLiA's event loop run until `count` dialogs have shown and none is
+        up, for `timeout_s` at most, then a little longer, for any that would come
+        after."""
+        deadline = monotonic() + timeout_s
+        while monotonic() < deadline and not (
+            len(self.seen) >= count and QApplication.activeModalWidget() is None
+        ):
+            QTest.qWait(10)
+        QTest.qWait(100)
+
+    def _look(self) -> None:
+        dialog = QApplication.activeModalWidget()
+        if dialog is None:
+            return
+        now = monotonic()
+        shown_at = next((at for seen, at in self._shown_at if seen is dialog), None)
+        if shown_at is None:
+            self._shown_at.append((dialog, now))
+            self.seen.append(self._as_shown(dialog))
+            if self.on_show is not None:
+                # From the event loop: what is done may show a dialog too.
+                QTimer.singleShot(0, lambda: self.on_show(dialog))
+        elif now - shown_at >= self.hold_ms / 1000:
+            yes = (
+                dialog.button(QMessageBox.StandardButton.Yes)
+                if isinstance(dialog, QMessageBox)
+                else None
+            )
+            if yes is not None:
+                yes.click()
+            else:
+                dialog.close()
+
+    def _as_shown(self, dialog: QWidget) -> Shown:
+        if isinstance(dialog, QMessageBox):
+            text = dialog.text()
+        elif isinstance(dialog, problems.ProblemsDialog):
+            text = dialog.message.text()
+        else:
+            text = ""
+        others = [
+            widget.windowTitle()
+            for widget in QApplication.topLevelWidgets()
+            if isinstance(widget, QDialog)
+            and widget.isVisible()
+            and widget is not dialog
+        ]
+        return Shown(dialog.windowTitle(), text, self.window.isVisible(), others)
+
+
+def open_as_tilia_starts(tilia, *paths: Path) -> None:
+    """As TiLiA starts (`boot`): the files named open before its window shows."""
+    for path in paths:
+        assert tilia.on_open(str(path))
+    tilia.setup_file()
+
+
+def scale_question(stored: float, reported: float) -> str:
+    return SCALE_TIMELINE_PROMPT.format(
+        format_media_time(stored), format_media_time(reported)
+    )
+
+
+def in_folder(folder: Path, name: str) -> Path:
+    (folder / name).mkdir()
+    return folder / name
+
+
+def edit_then_undo_twice(tls) -> None:
+    """Edits the last marker's label, then undoes twice: the edit, then whatever came
+    before it, if undo can go back that far."""
+    markers = tls.get_timelines_by_type(MarkerTimeline)[0]
+    last = max(markers, key=lambda marker: marker.get_data("time"))
+    markers.set_component_data(last.id, "label", "edited")
+    post(Post.APP_STATE_RECORD, "test")
+    commands.execute("edit.undo")
+    commands.execute("edit.undo")
+
+
+class TestAFileNamedAsTiliaStarts:
+    """A file named when TiLiA starts, on the command line, by a double-click or by
+    macOS as it launches TiLiA, opens before TiLiA's window shows. Its warnings wait
+    for the window; what TiLiA asks about the length its media reported as it loaded
+    comes after them, over the window, once (FR-034). The dialogs here are TiLiA's
+    own: the person closes them."""
+
+    @pytest.fixture(autouse=True)
+    def started(self, qtui):
+        """TiLiA's window, not shown yet: each test shows it, as TiLiA's start does.
+        every-kind.tla's PDF isn't there, and TiLiA isn't told to look for it."""
+        window = qtui.main_window
+        window.hide()
+        with (
+            Serve(Get.FROM_USER_SHOULD_SAVE_CHANGES, (True, False)),
+            Serve(Get.FROM_USER_RETRY_PDF_PATH, False),
+        ):
+            yield
+        window.hide()
+        # What a test left waiting for the window waits no more.
+        for waiting in window.findChildren(problems._OnceShown):
+            window.removeEventFilter(waiting)
+            waiting.deleteLater()
+
+    def test_asks_after_the_warnings_over_the_window(
+        self, audio, tilia, qtui, tls, tmp_path
+    ):
+        # The warnings stay a while, and the window shows again later: the question
+        # comes once, after them. Its answer is part of the file as opened: undo
+        # doesn't go back past it (TimeLineAnnotator/project-management#642, a).
+        path = a_local_file(tmp_path, length=STORED)
+        with_a_warning(path)
+        times = marker_times(path)
+        window = qtui.main_window
+
+        with _Person(window, hold_ms=200) as person:
+            open_as_tilia_starts(tilia, path)
+            QTest.qWait(50)
+            assert person.seen == []
+            window.show()
+            person.wait_for(2)
+            window.hide()
+            window.show()
+            answered = tilia.get_timelines_state()[0]
+            edit_then_undo_twice(tls)
+            person.wait_for(2)
+
+        assert [
+            (seen.title, seen.over_window, seen.with_others) for seen in person.seen
+        ] == [
+            (OPEN_FILE_PROBLEMS.title, True, []),
+            ("Scale timelines", True, []),
+        ]
+        assert person.seen[1].text == scale_question(STORED, _Audio.LENGTH)
+        assert tilia.get_timelines_state()[0] == answered
+        assert save()
+        assert tla.read(path).media_length == _Audio.LENGTH
+        assert marker_times(path) == pytest.approx(
+            [time * _Audio.LENGTH / STORED for time in times]
+        )
+        assert "edited" not in marker_labels(path)
+
+    def test_without_warnings_asks_once_the_window_shows(
+        self, audio, tilia, qtui, tmp_path
+    ):
+        path = a_local_file(tmp_path, length=STORED)
+        window = qtui.main_window
+
+        with _Person(window) as person:
+            open_as_tilia_starts(tilia, path)
+            QTest.qWait(50)
+            assert person.seen == []
+            window.show()
+            person.wait_for(1)
+
+        assert person.seen == [
+            Shown("Scale timelines", scale_question(STORED, _Audio.LENGTH), True, [])
+        ]
+
+    def test_a_youtube_report_while_the_warnings_are_shown_is_part_of_the_opening(
+        self, youtube, tilia, qtui, tls, tmp_path
+    ):
+        # The page loads once TiLiA's event loop runs, and may report while the
+        # warnings are shown: TiLiA asks then, and that answer, too, is part of the
+        # file as opened.
+        path = a_file(tmp_path)
+        with_a_warning(path)
+        times = marker_times(path)
+        new = STORED + 2.5
+        window = qtui.main_window
+
+        def page_reports(dialog):
+            if isinstance(dialog, problems.ProblemsDialog):
+                tilia.player.report(new)
+
+        with _Person(window, hold_ms=100, on_show=page_reports) as person:
+            open_as_tilia_starts(tilia, path)
+            window.show()
+            person.wait_for(2)
+            answered = tilia.get_timelines_state()[0]
+            edit_then_undo_twice(tls)
+            person.wait_for(2)
+
+        assert [(seen.title, seen.with_others) for seen in person.seen] == [
+            (OPEN_FILE_PROBLEMS.title, []),
+            ("Scale timelines", [OPEN_FILE_PROBLEMS.title]),
+        ]
+        assert tilia.get_timelines_state()[0] == answered
+        assert save()
+        assert tla.read(path).media_length == new
+        assert marker_times(path) == pytest.approx(
+            [time * new / STORED for time in times]
+        )
+        assert "edited" not in marker_labels(path)
+
+    def test_two_files_ask_about_the_one_open(self, audio, tilia, qtui, tmp_path):
+        # macOS opens two at once as it launches TiLiA. The second replaces the first,
+        # whose warnings still show (TimeLineAnnotator/project-management#612, 2 a).
+        first = a_local_file(in_folder(tmp_path, "first"), length=25.0)
+        with_a_warning(first)
+        second = a_local_file(in_folder(tmp_path, "second"), length=STORED)
+        times = marker_times(second)
+        window = qtui.main_window
+
+        with _Person(window) as person:
+            open_as_tilia_starts(tilia, first, second)
+            window.show()
+            person.wait_for(2)
+
+        assert [(seen.title, seen.text) for seen in person.seen] == [
+            (OPEN_FILE_PROBLEMS.title, person.seen[0].text),
+            ("Scale timelines", scale_question(STORED, _Audio.LENGTH)),
+        ]
+        assert save()
+        assert tla.read(second).media_length == _Audio.LENGTH
+        assert marker_times(second) == pytest.approx(
+            [time * _Audio.LENGTH / STORED for time in times]
+        )
+
+    def test_a_file_the_system_opens_while_the_warnings_are_shown(
+        self, audio, tilia, qtui, tmp_path
+    ):
+        # As macOS opens a file double-clicked in the Finder: at once, even while a
+        # dialog is up.
+        first = a_local_file(in_folder(tmp_path, "first"), length=25.0)
+        with_a_warning(first)
+        second = a_local_file(in_folder(tmp_path, "second"), length=STORED)
+        times = marker_times(second)
+        window = qtui.main_window
+        opened = []
+
+        def system_opens(dialog):
+            # Once: what the second file shows comes before this returns.
+            if isinstance(dialog, problems.ProblemsDialog) and not opened:
+                opened.append(None)
+                opened[0] = tilia.on_open(str(second))
+
+        with _Person(window, hold_ms=100, on_show=system_opens) as person:
+            open_as_tilia_starts(tilia, first)
+            window.show()
+            person.wait_for(2)
+
+        assert opened == [True]
+        assert [(seen.title, seen.text, seen.with_others) for seen in person.seen] == [
+            (OPEN_FILE_PROBLEMS.title, person.seen[0].text, []),
+            (
+                "Scale timelines",
+                scale_question(STORED, _Audio.LENGTH),
+                [OPEN_FILE_PROBLEMS.title],
+            ),
+        ]
+        assert save()
+        assert tla.read(second).media_length == _Audio.LENGTH
+        assert marker_times(second) == pytest.approx(
+            [time * _Audio.LENGTH / STORED for time in times]
+        )
+
+    def test_a_file_the_system_opens_while_the_question_is_up(
+        self, audio, tilia, qtui, tls, tmp_path, monkeypatch
+    ):
+        # The answer to the first file's question, given once the second is open, is
+        # the first's: it changes nothing. The second's media is 22 s, the first's
+        # 20 s.
+        first = a_local_file(in_folder(tmp_path, "first"), length=25.0)
+        second = a_local_file(in_folder(tmp_path, "second"), length=STORED)
+        times = marker_times(second)
+        window = qtui.main_window
+        opened = []
+
+        def system_opens(dialog):
+            # Once: the second file's question comes before this returns.
+            if isinstance(dialog, QMessageBox) and not opened:
+                opened.append(None)
+                monkeypatch.setattr(_Audio, "LENGTH", 22.0)
+                opened[0] = tilia.on_open(str(second))
+
+        with _Person(window, hold_ms=100, on_show=system_opens) as person:
+            open_as_tilia_starts(tilia, first)
+            window.show()
+            person.wait_for(2)
+            answered = tilia.get_timelines_state()[0]
+            edit_then_undo_twice(tls)
+            person.wait_for(2)
+
+        assert opened == [True]
+        assert [(seen.text, seen.with_others) for seen in person.seen] == [
+            (scale_question(25.0, 20.0), []),
+            (scale_question(STORED, 22.0), ["Scale timelines"]),
+        ]
+        assert get(Get.MEDIA_DURATION) == 22.0
+        assert tilia.get_timelines_state()[0] == answered
+        assert save()
+        assert tla.read(second).media_length == 22.0
+        assert marker_times(second) == pytest.approx(
+            [time * 22.0 / STORED for time in times]
+        )
+        assert "edited" not in marker_labels(second)
+
+    def test_closing_tilia_while_the_warnings_are_shown_asks_nothing(
+        self, audio, tilia, qtui, tmp_path
+    ):
+        path = a_local_file(tmp_path, length=STORED)
+        with_a_warning(path)
+        window = qtui.main_window
+        exits = []
+
+        def closes(dialog):
+            if isinstance(dialog, problems.ProblemsDialog):
+                with PatchPost("tilia.app", Post.UI_EXIT) as exit_:
+                    commands.execute("tilia.close")
+                exits.extend(exit_.call_args_list)
+
+        with _Person(window, hold_ms=100, on_show=closes) as person:
+            open_as_tilia_starts(tilia, path)
+            window.show()
+            person.wait_for(1)
+
+        assert len(exits) == 1
+        assert [seen.title for seen in person.seen] == [OPEN_FILE_PROBLEMS.title]
 
 
 class TestAFileWithoutALength:

@@ -5,7 +5,7 @@ import json
 import os
 import re
 import traceback
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -65,6 +65,9 @@ class App:
         # new length, asking or not: an answer given as a file opens is part of the
         # file as opened.
         self._length_answers = 0
+        # The file opened last, which what TiLiA asks once it is open, after its
+        # warnings, is about; None once TiLiA closes.
+        self._opening: OpenDocument | None = None
 
     def __str__(self):
         return get_tilia_class_string(self)
@@ -198,8 +201,22 @@ class App:
         answers = self._length_answers
         if not self._do_open(Path(path)):
             return False
-        self._show_problems(self.file_manager.file)
-        self._handle_length_reported_on_load()
+        file = self.file_manager.file
+        reported = self._length_on_load
+        self._opening = file
+        self._show_problems(file)
+        self._when_window_shown(lambda: self._once_open(file, reported, answers))
+        return True
+
+    def _once_open(self, file: OpenDocument, reported: float, answers: int) -> None:
+        """What TiLiA asks once `file` is open, after its warnings, if any: about the
+        length its media reported as it loaded (FR-034). A file named when TiLiA
+        starts opens before TiLiA's window shows, and its warnings wait for the
+        window: this waits for them. Asked once, and not if another file has been
+        opened since, or TiLiA closed."""
+        if self._opening is not file:
+            return
+        self._handle_length_reported_on_load(reported)
         if self._length_answers != answers:
             # The answer to scale or crop, given as the file opened, for the length
             # its media reported as it loaded or while its warnings were shown, is
@@ -209,22 +226,31 @@ class App:
             # (TimeLineAnnotator/project-management#642, a).
             self.sync_document()
             self.reset_undo_manager()
-        return True
 
-    def _handle_length_reported_on_load(self) -> None:
+    @staticmethod
+    def _when_window_shown(callback: Callable[[], None]) -> None:
+        """Calls `callback` once TiLiA's window has shown, after the dialogs waiting
+        for it: at once if it has, or where there is none, as on the command line."""
+        try:
+            waits = get(Get.WHEN_WINDOW_SHOWN, callback)
+        except NoReplyToRequest:
+            waits = False
+        if not waits:
+            callback()
+
+    def _handle_length_reported_on_load(self, reported: float) -> None:
         """A player that reports the media's length as it loads it, a local file's or
         the command line's YouTube player, reports while the file loads, before its
         timelines are built and while the file open is still the blank one, so that
         nothing could be kept, scaled or asked then. Once the file is open, after its
-        warnings, that report is handled as a later one is: within the tolerance of
-        the stored length, the stored one stays; beyond it, TiLiA asks to scale or
-        crop, then takes the new length (FR-034). A file without a stored length
-        took the reported one as it opened.
+        warnings, that report, `reported`, is handled as a later one is: within the
+        tolerance of the stored length, the stored one stays; beyond it, TiLiA asks
+        to scale or crop, then takes the new length (FR-034). A file without a
+        stored length took the reported one as it opened.
 
         Only that report: one that came after it, such as a YouTube page's while the
         warnings were shown, has been handled already. The YouTube page reports, as
         it loads, the length the file stores."""
-        reported = self._length_on_load
         if self.duration != reported:
             return
         stored = self.file_manager.file.stored_media_length
@@ -342,6 +368,8 @@ class App:
             if not self.file_manager.on_save_request():
                 return
 
+        # Nothing more is asked about the file open.
+        self._opening = None
         post(Post.UI_EXIT, 0)
 
     def load_media(
@@ -499,6 +527,7 @@ class App:
             and effective_mode != "keep"
         ):
             self._length_answers += 1
+            file = self.file_manager.file
             crop_or_scale = ""
             if effective_mode == "prompt":
                 if self.prompt_scale_timelines(self.duration, duration):
@@ -509,6 +538,11 @@ class App:
                             crop_or_scale = "crop"
                         else:
                             crop_or_scale = "scale"
+                if self.file_manager.file is not file:
+                    # The system opened another file while TiLiA asked, as it can
+                    # while a dialog is up: the answer was about the file closed,
+                    # and the new one's media has given TiLiA its length.
+                    return
             elif effective_mode == "yes":
                 crop_or_scale = "scale"
             elif duration < self.duration:  # effective_mode == 'no'

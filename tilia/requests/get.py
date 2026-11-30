@@ -68,6 +68,9 @@ class Get(Enum):
     TIMELINE_UI_ELEMENT = auto()
     TIMELINE_WIDTH = auto()
     VERIFIED_PATH = auto()
+    # A function to call once TiLiA's window has shown, after the dialogs waiting for
+    # it to show; replies True, or False, without calling it, if the window has shown.
+    WHEN_WINDOW_SHOWN = auto()
     WINDOW_GEOMETRY = auto()
     WINDOW_STATE = auto()
     CURRENT_ZOOM = auto()
