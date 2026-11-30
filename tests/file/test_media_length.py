@@ -24,7 +24,6 @@ from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QWidget
 from tests.mock import PatchPost, Serve, ServeSequence
 from tests.utils import load_youtube_media
 from tilia.constants import DURATION_JITTER_TOLERANCE
-from tilia.errors import OPEN_FILE_PROBLEMS
 from tilia.file import autosave
 from tilia.media.player.base import Player
 from tilia.requests import Get, Post, get, post
@@ -713,13 +712,23 @@ class TestALocalFilesLengthAsItOpens:
 
 
 class Shown(NamedTuple):
-    """A dialog as it showed: its title and text, whether TiLiA's window had shown,
-    and the titles of the other dialogs shown with it."""
+    """A dialog as it showed: which it is, its text, whether TiLiA's window had shown,
+    and which other dialogs were shown with it."""
 
-    title: str
+    dialog: str
     text: str
     over_window: bool
     with_others: list[str]
+
+
+def which(dialog: QWidget) -> str:
+    """Which dialog it is: "warnings", "question", or its title. macOS shows a
+    question without its title."""
+    if isinstance(dialog, problems.ProblemsDialog):
+        return "warnings"
+    if isinstance(dialog, QMessageBox):
+        return "question"
+    return dialog.windowTitle()
 
 
 class _Person:
@@ -788,13 +797,13 @@ class _Person:
         else:
             text = ""
         others = [
-            widget.windowTitle()
+            which(widget)
             for widget in QApplication.topLevelWidgets()
             if isinstance(widget, QDialog)
             and widget.isVisible()
             and widget is not dialog
         ]
-        return Shown(dialog.windowTitle(), text, self.window.isVisible(), others)
+        return Shown(which(dialog), text, self.window.isVisible(), others)
 
 
 def open_as_tilia_starts(tilia, *paths: Path) -> None:
@@ -874,10 +883,10 @@ class TestAFileNamedAsTiliaStarts:
             person.wait_for(2)
 
         assert [
-            (seen.title, seen.over_window, seen.with_others) for seen in person.seen
+            (seen.dialog, seen.over_window, seen.with_others) for seen in person.seen
         ] == [
-            (OPEN_FILE_PROBLEMS.title, True, []),
-            ("Scale timelines", True, []),
+            ("warnings", True, []),
+            ("question", True, []),
         ]
         assert person.seen[1].text == scale_question(STORED, _Audio.LENGTH)
         assert tilia.get_timelines_state()[0] == answered
@@ -902,7 +911,7 @@ class TestAFileNamedAsTiliaStarts:
             person.wait_for(1)
 
         assert person.seen == [
-            Shown("Scale timelines", scale_question(STORED, _Audio.LENGTH), True, [])
+            Shown("question", scale_question(STORED, _Audio.LENGTH), True, [])
         ]
 
     def test_a_youtube_report_while_the_warnings_are_shown_is_part_of_the_opening(
@@ -929,9 +938,9 @@ class TestAFileNamedAsTiliaStarts:
             edit_then_undo_twice(tls)
             person.wait_for(2)
 
-        assert [(seen.title, seen.with_others) for seen in person.seen] == [
-            (OPEN_FILE_PROBLEMS.title, []),
-            ("Scale timelines", [OPEN_FILE_PROBLEMS.title]),
+        assert [(seen.dialog, seen.with_others) for seen in person.seen] == [
+            ("warnings", []),
+            ("question", ["warnings"]),
         ]
         assert tilia.get_timelines_state()[0] == answered
         assert save()
@@ -955,9 +964,9 @@ class TestAFileNamedAsTiliaStarts:
             window.show()
             person.wait_for(2)
 
-        assert [(seen.title, seen.text) for seen in person.seen] == [
-            (OPEN_FILE_PROBLEMS.title, person.seen[0].text),
-            ("Scale timelines", scale_question(STORED, _Audio.LENGTH)),
+        assert [(seen.dialog, seen.text) for seen in person.seen] == [
+            ("warnings", person.seen[0].text),
+            ("question", scale_question(STORED, _Audio.LENGTH)),
         ]
         assert save()
         assert tla.read(second).media_length == _Audio.LENGTH
@@ -989,12 +998,12 @@ class TestAFileNamedAsTiliaStarts:
             person.wait_for(2)
 
         assert opened == [True]
-        assert [(seen.title, seen.text, seen.with_others) for seen in person.seen] == [
-            (OPEN_FILE_PROBLEMS.title, person.seen[0].text, []),
+        assert [(seen.dialog, seen.text, seen.with_others) for seen in person.seen] == [
+            ("warnings", person.seen[0].text, []),
             (
-                "Scale timelines",
+                "question",
                 scale_question(STORED, _Audio.LENGTH),
-                [OPEN_FILE_PROBLEMS.title],
+                ["warnings"],
             ),
         ]
         assert save()
@@ -1033,7 +1042,7 @@ class TestAFileNamedAsTiliaStarts:
         assert opened == [True]
         assert [(seen.text, seen.with_others) for seen in person.seen] == [
             (scale_question(25.0, 20.0), []),
-            (scale_question(STORED, 22.0), ["Scale timelines"]),
+            (scale_question(STORED, 22.0), ["question"]),
         ]
         assert get(Get.MEDIA_DURATION) == 22.0
         assert tilia.get_timelines_state()[0] == answered
@@ -1064,7 +1073,7 @@ class TestAFileNamedAsTiliaStarts:
             person.wait_for(1)
 
         assert len(exits) == 1
-        assert [seen.title for seen in person.seen] == [OPEN_FILE_PROBLEMS.title]
+        assert [seen.dialog for seen in person.seen] == ["warnings"]
 
 
 class TestAFileWithoutALength:
