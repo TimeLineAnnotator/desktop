@@ -66,7 +66,7 @@ class App:
         # file as opened.
         self._length_answers = 0
         # The file opened last, which what TiLiA asks once it is open, after its
-        # warnings, is about; None once TiLiA closes.
+        # warnings, is about; None once it is cleared, or TiLiA closes.
         self._opening: OpenDocument | None = None
 
     def __str__(self):
@@ -530,19 +530,21 @@ class App:
             file = self.file_manager.file
             crop_or_scale = ""
             if effective_mode == "prompt":
-                if self.prompt_scale_timelines(self.duration, duration):
-                    crop_or_scale = "scale"
-                else:
-                    if duration < self.duration:
-                        if self.prompt_crop_timelines():
-                            crop_or_scale = "crop"
-                        else:
-                            crop_or_scale = "scale"
+                scale = self.prompt_scale_timelines(self.duration, duration)
                 if self.file_manager.file is not file:
                     # The system opened another file while TiLiA asked, as it can
                     # while a dialog is up: the answer was about the file closed,
-                    # and the new one's media has given TiLiA its length.
+                    # and the new one's media has given TiLiA its length. Nothing
+                    # more is asked about it.
                     return
+                if scale:
+                    crop_or_scale = "scale"
+                elif duration < self.duration:
+                    crop = self.prompt_crop_timelines()
+                    if self.file_manager.file is not file:
+                        # The same, while TiLiA asked to crop.
+                        return
+                    crop_or_scale = "crop" if crop else "scale"
             elif effective_mode == "yes":
                 crop_or_scale = "scale"
             elif duration < self.duration:  # effective_mode == 'no'
@@ -678,6 +680,10 @@ class App:
         return found.as_posix() if found is not None else ""
 
     def on_clear(self) -> None:
+        # What was still to be asked about the file open, once its window has shown,
+        # isn't: the file is gone. A file given back after another failed to load
+        # gets it back (`_OpenBefore`).
+        self._opening = None
         self.timelines.clear()
         self.file_manager.new()
         self.file_manager.file.timelines_hash = self.get_timelines_state()[1]
@@ -821,6 +827,7 @@ class _OpenBefore:
         self.app = app
         self.state = app.get_app_state()
         self.file = app.file_manager.keep_file()
+        self.opening = app._opening
         self.file_path = app.cur_file_path
         self.duration = app.duration
         self.should_scale_timelines = app.should_scale_timelines
@@ -876,6 +883,8 @@ class _OpenBefore:
                 )
                 return
         app.file_manager.give_back_file(self.file)
+        # What was still to be asked about it, once the window has shown, still is.
+        app._opening = self.opening
         app.cur_file_path = self.file_path
         undo = app.undo_manager
         undo.stack, undo.current_state_index, undo.last_repeat_id = self.undo

@@ -27,6 +27,7 @@ from tilia.constants import DURATION_JITTER_TOLERANCE
 from tilia.file import autosave
 from tilia.media.player.base import Player
 from tilia.requests import Get, Post, get, post
+from tilia.timelines.component_kinds import ComponentKind
 from tilia.timelines.marker.timeline import MarkerTimeline
 from tilia.ui import commands
 from tilia.ui.coords import time_x_converter
@@ -733,13 +734,17 @@ def which(dialog: QWidget) -> str:
 
 class _Person:
     """Someone at TiLiA. From the event loop, closes each dialog TiLiA shows `hold_ms`
-    after it shows, answering yes to a question, and does `on_show`, if given, with
-    each as it shows. Notes each as it shows (`seen`)."""
+    after it shows, answering a question yes, or as `answer`, given its text, says
+    (True for yes), and does `on_show`, if given, with each as it shows. Notes each as
+    it shows (`seen`)."""
 
-    def __init__(self, window: QWidget, hold_ms: int = 0, on_show=None) -> None:
+    def __init__(
+        self, window: QWidget, hold_ms: int = 0, on_show=None, answer=None
+    ) -> None:
         self.window = window
         self.hold_ms = hold_ms
         self.on_show = on_show
+        self.answer = answer or (lambda text: True)
         self.seen: list[Shown] = []
         self._shown_at: list[tuple[QWidget, float]] = []
         self._timer = QTimer()
@@ -779,13 +784,15 @@ class _Person:
                 # From the event loop: what is done may show a dialog too.
                 QTimer.singleShot(0, lambda: self.on_show(dialog))
         elif now - shown_at >= self.hold_ms / 1000:
-            yes = (
-                dialog.button(QMessageBox.StandardButton.Yes)
-                if isinstance(dialog, QMessageBox)
-                else None
-            )
-            if yes is not None:
-                yes.click()
+            button = None
+            if isinstance(dialog, QMessageBox):
+                button = dialog.button(
+                    QMessageBox.StandardButton.Yes
+                    if self.answer(dialog.text())
+                    else QMessageBox.StandardButton.No
+                )
+            if button is not None:
+                button.click()
             else:
                 dialog.close()
 
@@ -817,6 +824,12 @@ def scale_question(stored: float, reported: float) -> str:
     return SCALE_TIMELINE_PROMPT.format(
         format_media_time(stored), format_media_time(reported)
     )
+
+
+CROP_QUESTION = (
+    "New media is smaller, so components may get deleted or cropped. "
+    "Are you sure you don't want to scale existing timelines?"
+)
 
 
 def in_folder(folder: Path, name: str) -> Path:
@@ -1052,6 +1065,161 @@ class TestAFileNamedAsTiliaStarts:
             [time * 22.0 / STORED for time in times]
         )
         assert "edited" not in marker_labels(second)
+
+    def test_a_file_the_system_opens_while_the_question_is_up_then_no(
+        self, audio, tilia, qtui, tmp_path, monkeypatch
+    ):
+        # The first file's media (20 s) is shorter than its stored 25 s: No to its
+        # question would ask to crop. Given once the second is open, it asks nothing
+        # more about the first.
+        first = a_local_file(in_folder(tmp_path, "first"), length=25.0)
+        second = a_local_file(in_folder(tmp_path, "second"), length=STORED)
+        times = marker_times(second)
+        window = qtui.main_window
+        first_question = scale_question(25.0, 20.0)
+        opened = []
+
+        def system_opens(dialog):
+            if isinstance(dialog, QMessageBox) and not opened:
+                opened.append(None)
+                monkeypatch.setattr(_Audio, "LENGTH", 22.0)
+                opened[0] = tilia.on_open(str(second))
+
+        with _Person(
+            window,
+            hold_ms=100,
+            on_show=system_opens,
+            answer=lambda text: text != first_question,
+        ) as person:
+            open_as_tilia_starts(tilia, first)
+            window.show()
+            person.wait_for(2)
+
+        assert opened == [True]
+        assert [seen.text for seen in person.seen] == [
+            first_question,
+            scale_question(STORED, 22.0),
+        ]
+        assert get(Get.MEDIA_DURATION) == 22.0
+        assert save()
+        assert tla.read(second).media_length == 22.0
+        assert marker_times(second) == pytest.approx(
+            [time * 22.0 / STORED for time in times]
+        )
+
+    def test_a_file_the_system_opens_while_the_question_to_crop_is_up(
+        self, audio, tilia, qtui, tmp_path, monkeypatch
+    ):
+        # No to the first file's question to scale, then the system opens the second
+        # while TiLiA asks to crop the first: yes to crop, given once the second is
+        # open, crops nothing of it.
+        first = a_local_file(in_folder(tmp_path, "first"), length=25.0)
+        second = a_local_file(in_folder(tmp_path, "second"), length=STORED)
+        times = marker_times(second)
+        window = qtui.main_window
+        first_question = scale_question(25.0, 20.0)
+        opened = []
+
+        def system_opens(dialog):
+            if (
+                isinstance(dialog, QMessageBox)
+                and dialog.text() == CROP_QUESTION
+                and not opened
+            ):
+                opened.append(None)
+                monkeypatch.setattr(_Audio, "LENGTH", 22.0)
+                opened[0] = tilia.on_open(str(second))
+
+        with _Person(
+            window,
+            hold_ms=100,
+            on_show=system_opens,
+            answer=lambda text: text != first_question,
+        ) as person:
+            open_as_tilia_starts(tilia, first)
+            window.show()
+            person.wait_for(3)
+
+        assert opened == [True]
+        assert [seen.text for seen in person.seen] == [
+            first_question,
+            CROP_QUESTION,
+            scale_question(STORED, 22.0),
+        ]
+        assert get(Get.MEDIA_DURATION) == 22.0
+        assert save()
+        assert tla.read(second).media_length == 22.0
+        assert marker_times(second) == pytest.approx(
+            [time * 22.0 / STORED for time in times]
+        )
+
+    def test_a_file_the_system_opens_that_fails_to_load_while_the_warnings_are_up(
+        self, audio, tilia, qtui, tmp_path, monkeypatch
+    ):
+        # The second fails part way, and the first is given back: its question still
+        # comes, once its warnings are closed.
+        first = a_local_file(in_folder(tmp_path, "first"), length=25.0)
+        with_a_warning(first)
+        second = a_local_file(in_folder(tmp_path, "second"), length=STORED)
+        window = qtui.main_window
+        build = tilia.timelines.deserialize_timelines
+        opened = []
+
+        def fails_for_the_second(*args, **kwargs):
+            if "second" in str(tilia.cur_file_path):
+                raise RuntimeError("fails part way")
+            return build(*args, **kwargs)
+
+        def system_opens(dialog):
+            if isinstance(dialog, problems.ProblemsDialog) and not opened:
+                opened.append(None)
+                monkeypatch.setattr(
+                    tilia.timelines, "deserialize_timelines", fails_for_the_second
+                )
+                opened[0] = tilia.on_open(str(second))
+                monkeypatch.setattr(tilia.timelines, "deserialize_timelines", build)
+
+        with _Person(window, hold_ms=100, on_show=system_opens) as person:
+            open_as_tilia_starts(tilia, first)
+            window.show()
+            person.wait_for(2)
+
+        assert opened == [False]
+        assert [(seen.dialog, seen.text) for seen in person.seen] == [
+            ("warnings", person.seen[0].text),
+            ("question", scale_question(25.0, _Audio.LENGTH)),
+        ]
+
+    def test_a_file_cleared_before_the_window_shows_leaves_what_comes_next_alone(
+        self, audio, tilia, qtui, tls, tmp_path, monkeypatch
+    ):
+        # As the tests' own reset clears TiLiA before each test (a person can't clear
+        # a file before the window shows): what was to be asked about the file
+        # cleared doesn't come once the window shows, nor starts the undo history
+        # again.
+        path = a_local_file(tmp_path, length=25.0)
+        window = qtui.main_window
+
+        with _Person(window) as person:
+            open_as_tilia_starts(tilia, path)
+            tilia.on_clear()
+            tilia.set_file_media_duration(20.0)
+            markers = tls.create_timeline(MarkerTimeline)
+            markers.create_component(ComponentKind.MARKER, 4.0)
+            post(Post.APP_STATE_RECORD, "a marker")
+            # TiLiA settles whether to scale, without asking: counted, as answers are.
+            monkeypatch.setattr(tilia, "should_scale_timelines", "yes")
+            tilia.set_file_media_duration(15.0)
+            [marker] = list(markers)
+            markers.set_component_data(marker.id, "label", "edited")
+            post(Post.APP_STATE_RECORD, "an edit")
+            window.show()
+            person.wait_for(0)
+            commands.execute("edit.undo")
+
+        assert person.seen == []
+        [marker] = list(tls.get_timelines_by_type(MarkerTimeline)[0])
+        assert marker.get_data("label") == ""
 
     def test_closing_tilia_while_the_warnings_are_shown_asks_nothing(
         self, audio, tilia, qtui, tmp_path

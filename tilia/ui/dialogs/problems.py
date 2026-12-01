@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 import tilia.errors
+from tilia.log import logger
 from tilia.requests import Get, get
 
 COPY = "Copy"
@@ -93,7 +94,8 @@ def when_window_shown(callback: Callable[[], None]) -> bool:
 
 class _OnceShown(QObject):
     """Calls its callbacks, one after the other, from the event loop once `window` has
-    shown, so that what they show comes over the window."""
+    shown, so that what they show comes over the window. One that fails is logged,
+    and the others are called all the same."""
 
     def __init__(self, window: QWidget, callback: Callable[[], None]) -> None:
         super().__init__(window)  # the window keeps it until it has shown
@@ -107,7 +109,10 @@ class _OnceShown(QObject):
 
             def call_each() -> None:
                 for callback in callbacks:
-                    callback()
+                    try:
+                        callback()
+                    except Exception:
+                        logger.exception("What waited for TiLiA's window failed.")
 
             QTimer.singleShot(0, watched, call_each)
             self.deleteLater()
