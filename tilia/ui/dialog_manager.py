@@ -1,5 +1,6 @@
 from tilia.requests import Get, serve
 from tilia.ui.dialogs.basic import (
+    ask_for_choice,
     ask_for_color,
     ask_for_float,
     ask_for_int,
@@ -22,7 +23,7 @@ from tilia.ui.dialogs.file import (
 )
 from tilia.ui.dialogs.harmony_params import ask_for_harmony_params
 from tilia.ui.dialogs.mode_params import ask_for_mode_params
-from tilia.ui.dialogs.problems import show_problems
+from tilia.ui.dialogs.problems import show_problems, when_window_shown
 from tilia.ui.timelines.beat.dialogs import (
     ask_beat_timeline_fill_method,
     ask_for_beat_pattern,
@@ -34,6 +35,7 @@ class DialogManager:
         SERVES = {
             (Get.FROM_USER_SHOULD_SAVE_CHANGES, ask_should_save_changes),
             (Get.FROM_USER_SHOW_PROBLEMS, show_problems),
+            (Get.WHEN_WINDOW_SHOWN, when_window_shown),
             (Get.FROM_USER_SAVE_PATH_TILIA, ask_for_path_to_save_tilia_file),
             (Get.FROM_USER_SAVE_PATH, ask_for_path_to_save),
             (Get.FROM_USER_EXPORT_PATH, ask_for_path_to_export),
@@ -43,6 +45,7 @@ class DialogManager:
             (Get.FROM_USER_FLOAT, ask_for_float),
             (Get.FROM_USER_INT, ask_for_int),
             (Get.FROM_USER_YES_OR_NO, ask_yes_or_no),
+            (Get.FROM_USER_CHOICE, ask_for_choice),
             (Get.FROM_USER_COLOR, ask_for_color),
             (Get.FROM_USER_BEAT_PATTERN, ask_for_beat_pattern),
             (Get.FROM_USER_MEDIA_PATH, ask_for_media_file),

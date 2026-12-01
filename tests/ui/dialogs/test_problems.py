@@ -27,7 +27,7 @@ from tests.utils import get_blank_file_data
 from tilia.app import problem_line
 from tilia.requests import Get, serve, server, stop_serving
 from tilia.ui import commands
-from tilia.ui.dialogs.problems import ProblemsDialog
+from tilia.ui.dialogs.problems import ProblemsDialog, when_window_shown
 from tilia_core import tla
 
 FILES = Path(__file__).parents[3] / "packages" / "tilia-core" / "tests" / "tla"
@@ -736,3 +736,24 @@ class TestOnStartUp:
                 window.hide()
 
         assert len(shown) == 1
+
+    def test_what_waits_after_one_that_fails_still_comes(self, opening, qtui):
+        # The one that fails is logged.
+        window = qtui.main_window
+        called = []
+
+        def fails():
+            called.append("fails")
+            raise RuntimeError("fails")
+
+        with patch("tilia.ui.dialogs.problems.logger") as logger:
+            assert when_window_shown(fails)
+            assert when_window_shown(lambda: called.append("after"))
+            window.show()
+            try:
+                run_the_event_loop_until(lambda: "after" in called)
+            finally:
+                window.hide()
+
+        assert called == ["fails", "after"]
+        logger.exception.assert_called_once()

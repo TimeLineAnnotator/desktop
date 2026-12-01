@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 import tilia.errors
+from tilia.log import logger
 from tilia.requests import Get, get
 
 COPY = "Copy"
@@ -73,18 +74,46 @@ def show_problems(name: str, lines: list[str]) -> None:
         _OnceShown(window, show)
 
 
+def when_window_shown(callback: Callable[[], None]) -> bool:
+    """Calls `callback` once TiLiA's window shows, after the dialog made last of those
+    waiting for it, once that one is closed. A file named when TiLiA starts opens
+    before the window shows, and its warnings wait for the window: what TiLiA asks
+    once they are shown (FR-034) then comes after them, over the window.
+
+    False, without calling it, if the window has shown: the caller calls it."""
+    window = get(Get.MAIN_WINDOW)
+    if window.isVisible():
+        return False
+    waiting = window.findChildren(_OnceShown)
+    if waiting:
+        waiting[-1].callbacks.append(callback)
+    else:
+        _OnceShown(window, callback)
+    return True
+
+
 class _OnceShown(QObject):
-    """Calls `callback` from the event loop once `window` has shown, so that what it
-    shows comes over the window."""
+    """Calls its callbacks, one after the other, from the event loop once `window` has
+    shown, so that what they show comes over the window. One that fails is logged,
+    and the others are called all the same."""
 
     def __init__(self, window: QWidget, callback: Callable[[], None]) -> None:
         super().__init__(window)  # the window keeps it until it has shown
-        self.callback = callback
+        self.callbacks = [callback]
         window.installEventFilter(self)
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         if event.type() == QEvent.Type.Show:
             watched.removeEventFilter(self)
-            QTimer.singleShot(0, watched, self.callback)
+            callbacks = self.callbacks
+
+            def call_each() -> None:
+                for callback in callbacks:
+                    try:
+                        callback()
+                    except Exception:
+                        logger.exception("What waited for TiLiA's window failed.")
+
+            QTimer.singleShot(0, watched, call_each)
             self.deleteLater()
         return False
