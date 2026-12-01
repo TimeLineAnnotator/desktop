@@ -64,13 +64,13 @@ jobs:
         shell: bash
         continue-on-error: true
         run: |
-          # brew is reliable on macOS runners; setup-dotnet fails on Intel. Force-link to
-          # overwrite any stale runner dotnet, then export DOTNET_ROOT from Homebrew's libexec.
+          # brew is reliable on macOS runners; setup-dotnet fails on Intel. dotnet@10 is
+          # keg-only, so put it on PATH and export DOTNET_ROOT from its libexec.
           brew install dotnet@10 2>/dev/null || true
-          brew link --overwrite dotnet 2>/dev/null || true
-          BREW_DOTNET="$(brew --prefix dotnet 2>/dev/null || echo '')"
+          BREW_DOTNET="$(brew --prefix dotnet@10 2>/dev/null || echo '')"
           if [ -n "$BREW_DOTNET" ] && [ -d "$BREW_DOTNET/libexec" ]; then
             echo "DOTNET_ROOT=$BREW_DOTNET/libexec" >> "$GITHUB_ENV"
+            echo "$BREW_DOTNET/bin" >> "$GITHUB_PATH"
           fi
 
       - name: Install vpk CLI
