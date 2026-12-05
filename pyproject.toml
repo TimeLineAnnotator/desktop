@@ -72,6 +72,7 @@ testing = [
     "pytest>=8.0.0",
     "pytest-env>=1.1.5",
     "pytest-xdist>=3.0.0",
+    "pyyaml",  # tests/test_lint_hooks.py reads .pre-commit-config.yaml
 ]
 
 [tool.coverage.run]

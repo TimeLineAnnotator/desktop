@@ -19,3 +19,14 @@ repos:
     hooks:
       - id: ruff-check
         args: [ --fix ]
+
+  - repo: local
+    hooks:
+      # Filtering the timeline collections by type re-implements the lookup
+      # helpers on Timelines / TimelineUIs.
+      - id: timeline-lookup-helpers
+        name: use Timelines.get_timelines_by_type / TimelineUIs.get_timeline_uis_by_type
+        language: pygrep
+        entry: '\bfor \w+ in (tls|tluis|get\(Get\.TIMELINE(S|_UIS)\)|\S+\.get_timeline(s|_uis)\(\)) if isinstance\('
+        types: [python]
+        exclude: ^tests/test_lint_hooks\.py$
