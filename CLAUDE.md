@@ -82,6 +82,7 @@ Rule of thumb: anything a user could trigger is a command; anything only the cod
 
 - **Type hints required** in production code (`tilia/`). Annotate all function/method parameters, return types, and instance attributes whose types aren't obvious from initialization. Tests (`tests/`) do not need type hints.
 - **Use `ORDERING_ATTRS` / natural `__lt__`** when sorting timeline components. Each `TimelineComponent` subclass declares `ORDERING_ATTRS` (e.g. `Range = ("start", "row_id")`); `sorted(components)` already orders correctly. Adding `key=lambda c: c.start` is at best redundant and at worst hides the secondary tiebreaker.
+- **Use the collection lookup helpers** instead of filtering timelines or timeline UIs by hand: `Timelines.get_timeline(s)_by_type` / `get_timeline(s)_by_attr` / `get_timeline`, and `TimelineUIs.get_timeline_uis_by_type` (takes the *Timeline* class, not the UI class) / `get_timeline_ui(s)_by_attr` / `get_timeline_ui`. The `timeline-lookup-helpers` pre-commit hook flags `[x for x in tluis if isinstance(x, ...)]`-style one-liners.
 - **Don't `raise` for stale-UI references or internal-invariant violations** on paths reachable in production. Use `tilia.log.logger.error(...)` + early return. The default console threshold is `ERROR`; `WARNING` only surfaces under `dev.log_requests=True`, so `error` is the level that actually reaches users.
 
 ## Branches and PRs
