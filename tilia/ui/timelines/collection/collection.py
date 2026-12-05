@@ -1628,7 +1628,7 @@ class TimelineUIs:
     @staticmethod
     def kind_to_timeline():
         return {
-            kind: len([tl for tl in get(Get.TIMELINES) if isinstance(tl, kind)])
+            kind: len(get(Get.TIMELINE_COLLECTION).get_timelines_by_type(kind))
             for kind in Timeline.subclasses()
         }
 

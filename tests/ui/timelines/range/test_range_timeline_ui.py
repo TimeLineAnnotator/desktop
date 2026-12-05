@@ -34,6 +34,7 @@ from tests.utils import (
 )
 from tilia.requests import Get, Post, post
 from tilia.settings import settings
+from tilia.timelines.range.timeline import RangeTimeline
 from tilia.ui import commands
 from tilia.ui.commands import get_qaction
 from tilia.ui.coords import time_x_converter
@@ -1491,7 +1492,7 @@ class TestTimelineContextMenu:
         commands.execute("timelines.add.range", name="B")
         commands.execute("timelines.add.range", name="C")
         ranges = sorted(
-            (t for t in tluis if isinstance(t, RangeTimelineUI)),
+            tluis.get_timeline_uis_by_type(RangeTimeline),
             key=lambda t: t.get_data("ordinal"),
         )
         # The middle timeline can move both up and down.
@@ -1926,7 +1927,7 @@ class TestMultipleRangeTimelines:
 
         # Slider + 2 range timelines
         assert len(tluis) == 3
-        loaded = [t for t in tluis if isinstance(t, RangeTimelineUI)]
+        loaded = tluis.get_timeline_uis_by_type(RangeTimeline)
         loaded_a = next(t for t in loaded if t.get_data("name") == "A")
         loaded_b = next(t for t in loaded if t.get_data("name") == "B")
 
@@ -2851,7 +2852,7 @@ class TestPreStartPostEnd:
 
         save_and_reopen(tmp_path)
 
-        new_tlui = next(t for t in tluis if isinstance(t, RangeTimelineUI))
+        new_tlui = tluis.get_timeline_uis_by_type(RangeTimeline)[0]
         rng = list(new_tlui)[0]
         assert rng.get_data("pre_start") == 7.0
         assert rng.get_data("post_end") == 25.0
@@ -3108,7 +3109,7 @@ class TestMergeRanges:
 
         save_and_reopen(tmp_path)
 
-        new_tlui = next(t for t in tluis if isinstance(t, RangeTimelineUI))
+        new_tlui = tluis.get_timeline_uis_by_type(RangeTimeline)[0]
         assert len(new_tlui) == 1
         loaded = list(new_tlui)[0]
         assert loaded.get_data("label") == f"alpha{sep}beta{sep}gamma"
@@ -3314,7 +3315,7 @@ class TestPerRowHeight:
 
         save_and_reopen(tmp_path)
 
-        new_tlui = next(t for t in tluis if isinstance(t, RangeTimelineUI))
+        new_tlui = tluis.get_timeline_uis_by_type(RangeTimeline)[0]
         assert new_tlui.timeline.rows[1].height == 80
         post(Post.TIMELINE_VIEW_LEFT_BUTTON_RELEASE)
 
@@ -3412,7 +3413,7 @@ class TestLabelAlignment:
         # Two independent range timelines should reflect the same setting.
         commands.execute("timelines.add.range", name="A")
         commands.execute("timelines.add.range", name="B")
-        ranges = [t for t in tluis if isinstance(t, RangeTimelineUI)]
+        ranges = tluis.get_timeline_uis_by_type(RangeTimeline)
         assert len(ranges) == 2
         self._set_alignment("right")
         assert ranges[0].label_alignment == "right"
