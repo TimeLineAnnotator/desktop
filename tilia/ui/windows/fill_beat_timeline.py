@@ -77,7 +77,9 @@ class FillBeatTimeline(QDialog):
         self._by_interval_edit.setEnabled(False)
 
         # setup combobox
-        timelines = [tl for tl in get(Get.TIMELINES) if isinstance(tl, BeatTimeline)]
+        timelines = sorted(
+            get(Get.TIMELINE_COLLECTION).get_timelines_by_type(BeatTimeline)
+        )
         self._prompt = QLabel(BEAT_TIMELINE_FILL_PROMPT)
         for tl in timelines:
             self._timeline_combobox.addItem(tl.name, tl)

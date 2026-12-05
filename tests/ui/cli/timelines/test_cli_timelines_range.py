@@ -306,7 +306,7 @@ class TestRangeCliWithoutUi:
 
 
 def _get_range_timeline(tls):
-    matches = [tl for tl in tls.get_timelines() if isinstance(tl, RangeTimeline)]
+    matches = tls.get_timelines_by_type(RangeTimeline)
     assert len(matches) == 1
     return matches[0]
 

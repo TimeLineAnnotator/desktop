@@ -4,9 +4,10 @@ import pytest
 
 from tests.utils import save_and_reopen, undoable
 from tilia.requests import Post, post
+from tilia.timelines.hierarchy.timeline import HierarchyTimeline
 from tilia.ui import commands
 from tilia.ui.coords import time_x_converter
-from tilia.ui.timelines.hierarchy import HierarchyTimelineUI, HierarchyUI
+from tilia.ui.timelines.hierarchy import HierarchyUI
 from tilia.ui.timelines.hierarchy.drag import DRAG_PROXIMITY_LIMIT
 from tilia.ui.windows import WindowKind
 
@@ -606,7 +607,7 @@ class TestFieldInspectorEdit:
             assert hui.full_name.endswith(new_value)
 
         save_and_reopen(tmp_path)
-        reloaded_tlui = [t for t in tluis if isinstance(t, HierarchyTimelineUI)][0]
+        reloaded_tlui = tluis.get_timeline_uis_by_type(HierarchyTimeline)[0]
         assert reloaded_tlui[0].get_data(attr) == new_value
 
     def test_comments_edit_changes_component_and_ui(self, qtui, tlui, tluis, tmp_path):
@@ -623,7 +624,7 @@ class TestFieldInspectorEdit:
         assert hui.comments_icon.isVisible()
 
         save_and_reopen(tmp_path)
-        reloaded_tlui = [t for t in tluis if isinstance(t, HierarchyTimelineUI)][0]
+        reloaded_tlui = tluis.get_timeline_uis_by_type(HierarchyTimeline)[0]
         reloaded_hui = reloaded_tlui[0]
         assert reloaded_hui.get_data("comments") == "some comments"
         assert reloaded_hui.comments_icon.isVisible()
