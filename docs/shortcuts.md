@@ -1,4 +1,4 @@
-# TiLiA 0.7.6 keyboard shortcuts (2026-12-01)
+# TiLiA 0.7.7 keyboard shortcuts (2026-12-06)
 
 On macOS, Ctrl is ⌘ (Command) and Alt is ⌥ (Option).
 

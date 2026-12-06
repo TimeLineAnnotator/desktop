@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1494" viewBox="0 0 1000 1494">
-<title>TiLiA 0.7.6 keyboard shortcuts (2026-12-01)</title>
+<title>TiLiA 0.7.7 keyboard shortcuts (2026-12-06)</title>
 <rect width="1000" height="1494" fill="#ffffff"/>
 <rect width="1000" height="6" fill="#f1592a"/>
 <g font-family="system-ui, Segoe UI, Helvetica Neue, Helvetica, Arial, sans-serif">
-<text x="32" y="56" font-size="26" font-weight="bold" fill="#1f1f1f">TiLiA 0.7.6 keyboard shortcuts <tspan font-size="18" font-weight="normal" fill="#666666">2026-12-01</tspan></text>
+<text x="32" y="56" font-size="26" font-weight="bold" fill="#1f1f1f">TiLiA 0.7.7 keyboard shortcuts <tspan font-size="18" font-weight="normal" fill="#666666">2026-12-06</tspan></text>
 <text x="32.0" y="86.0" font-size="14" fill="#666666" text-anchor="start">On macOS, Ctrl is ⌘ (Command) and Alt is ⌥ (Option).</text>
 <text x="32.0" y="141.0" font-size="17" font-weight="bold" fill="#1f1f1f" text-anchor="start">Global</text>
 <rect x="32.0" y="150.0" width="454.0" height="2" fill="#f1592a"/>
