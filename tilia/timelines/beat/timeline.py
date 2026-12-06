@@ -862,8 +862,6 @@ class BeatTimeline(Timeline):
     def delete_components(self, components: list[TC]) -> None:
         self._validate_delete_components(components)
 
-        self.clear_cached_metric_positions()
-
         component_manager = self.component_manager
         with component_manager.suppressing_is_first_in_measure() as was_computing:
             for component in list(reversed(components)):
