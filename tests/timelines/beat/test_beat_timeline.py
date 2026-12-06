@@ -3,6 +3,7 @@ from unittest.mock import patch
 import pytest
 
 from tests.utils import undoable
+from tilia.requests import Get, get
 from tilia.timelines.beat.timeline import BeatTimeline
 from tilia.ui import commands
 
@@ -890,3 +891,79 @@ class TestAddMeasureZero:
 
         assert not success
         assert len(beat_tl) == 6
+
+
+def add_beats_at(times):
+    for time in times:
+        commands.execute("media.seek", time)
+        commands.execute("timeline.beat.add")
+
+
+class TestMetricPositionInLastMeasure:
+    @pytest.mark.parametrize(
+        "beat_count,expected_last_measure",
+        [
+            (9, [(3, 1)]),
+            (10, [(3, 1), (3, 2)]),
+            (11, [(3, 1), (3, 2), (3, 3)]),
+            (12, [(3, 1), (3, 2), (3, 3), (3, 4)]),
+        ],
+    )
+    def test_beats_in_last_measure_are_numbered_in_order(
+        self, beat_tlui, beat_count, expected_last_measure
+    ):
+        add_beats_at(range(beat_count))
+
+        positions = [
+            (b.metric_position.measure, b.metric_position.beat)
+            for b in beat_tlui.timeline
+        ]
+
+        assert positions[:8] == [(1, 1), (1, 2), (1, 3), (1, 4)] + [
+            (2, 1),
+            (2, 2),
+            (2, 3),
+            (2, 4),
+        ]
+        assert positions[8:] == expected_last_measure
+
+    def test_single_measure(self, beat_tlui):
+        add_beats_at(range(4))
+
+        assert [b.metric_position.beat for b in beat_tlui.timeline] == [1, 2, 3, 4]
+
+    def test_metric_fractions_of_last_measure(self, beat_tlui):
+        add_beats_at(range(12))
+        tl = beat_tlui.timeline
+
+        assert [tl.time_to_metric_fraction[t] for t in range(8, 12)] == [
+            3.0,
+            3.25,
+            3.5,
+            3.75,
+        ]
+        assert [tl.metric_fraction_to_time[f] for f in (3.0, 3.25, 3.5, 3.75)] == [
+            [8],
+            [9],
+            [10],
+            [11],
+        ]
+
+    def test_metric_position_request_in_last_measure(self, beat_tlui):
+        add_beats_at(range(12))
+
+        position = get(Get.METRIC_POSITION, 11)
+
+        assert (position.measure, position.beat) == (3, 4)
+
+    def test_last_beat_of_last_measure_after_deleting_a_beat(self, beat_tlui):
+        add_beats_at(range(13))
+        beat_tlui.select_element(beat_tlui[12])
+        commands.execute("timeline.component.delete")
+
+        assert [b.metric_position.beat for b in beat_tlui.timeline][8:] == [
+            1,
+            2,
+            3,
+            4,
+        ]

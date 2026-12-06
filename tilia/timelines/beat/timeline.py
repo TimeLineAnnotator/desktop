@@ -666,7 +666,8 @@ class BeatTimeline(Timeline):
             prev_n = n
 
         if beat_index > n:
-            return measure_index, 1
+            # Beats past the start of the last measure.
+            return measure_index, beat_index - n
         else:
             raise ValueError(f'No beat with index "{beat_index}" at {self}.')
 
