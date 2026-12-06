@@ -161,9 +161,17 @@ class BeatTLComponentManager(TimelineComponentManager):
         self.timeline.update_metric_fraction_dicts()
 
     def crop(self, length: float) -> None:
-        self.compute_is_first_in_measure = False
-        crop_pointlike(self, length)
-        self.compute_is_first_in_measure = True
+        # As in BeatTimeline.delete_components: recompute once, after every
+        # beat past the end is gone. Otherwise beats_in_measure, measure_numbers
+        # and the metric data keep describing the deleted beats until the next
+        # beat edit, and undo records them so.
+        with self.suppressing_is_first_in_measure() as was_computing:
+            crop_pointlike(self, length)
+        if not was_computing:
+            return
+        self.timeline.recalculate_measures()
+        self.update_is_first_in_measure_of_subsequent_beats(0)
+        post(Post.BEAT_TIMELINE_MEASURE_NUMBER_CHANGE_DONE, self.timeline.id, 0)
 
     def clear(self):
         self.compute_is_first_in_measure = False
