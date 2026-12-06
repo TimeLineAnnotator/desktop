@@ -23,11 +23,9 @@ class SegmentLikeTimelineComponent(TimelineComponent):
 
     @property
     def length_metric(self) -> MetricInterval | None:
-        start_metric_position = self.start_metric_position
-        end_metric_position = self.end_metric_position
-        if not start_metric_position:
-            return None
-        return end_metric_position - start_metric_position
+        # Counted along the beat grid, not by subtracting measure numbers,
+        # which go back at repeats.
+        return get(Get.METRIC_INTERVAL, self.get_data("start"), self.get_data("end"))
 
     @property
     def length_in_measures(self) -> tuple[int, int] | None:
@@ -45,7 +43,9 @@ class SegmentLikeTimelineComponent(TimelineComponent):
 
     @property
     def end_metric_position(self) -> MetricPosition | None:
-        return get(Get.METRIC_POSITION, self.get_data("end"))
+        return get(
+            Get.METRIC_END_POSITION, self.get_data("end"), self.get_data("start")
+        )
 
     @property
     def start_measure(self) -> int | None:

@@ -129,7 +129,7 @@ class Hierarchy(SegmentLikeTimelineComponent):
 
     @property
     def post_end_metric_position(self):
-        return get(Get.METRIC_POSITION, self.post_end)
+        return get(Get.METRIC_END_POSITION, self.post_end, self.pre_start)
 
     @property
     def pre_start_measure(self):

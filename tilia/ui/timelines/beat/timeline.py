@@ -113,14 +113,19 @@ class BeatTimelineUI(TimelineUI):
         return success
 
     @with_elements
-    def on_set_measure_number(self, elements: list[BeatUI] | None = None):
-        accepted, number = get(
-            Get.FROM_USER_INT,
-            "Change measure number",
-            "Insert measure number",
-            minValue=0,
-        )
-        if not accepted:
+    def on_set_measure_number(
+        self, elements: list[BeatUI] | None = None, number: int | None = None
+    ) -> bool:
+        if number is None:
+            accepted, number = get(
+                Get.FROM_USER_INT,
+                "Change measure number",
+                "Insert measure number",
+                minValue=0,
+            )
+            if not accepted:
+                return False
+        elif number < 0:
             return False
 
         for i in reversed(self._get_measure_indices(elements)):

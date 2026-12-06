@@ -13,6 +13,7 @@ import tilia.errors
 from tilia.requests import Get, LongOperation, Post, get, long_operation, post
 from tilia.settings import settings
 from tilia.timelines.base.component.pointlike import crop_pointlike
+from tilia.timelines.base.metric_position import MetricInterval, MetricPosition
 from tilia.timelines.base.timeline import (
     TC,
     Timeline,
@@ -451,6 +452,122 @@ class BeatTimeline(Timeline):
             and (end := self._get_measure_end(beats, i)) is not None
         ]
 
+    @staticmethod
+    def _get_nearest_index(times: list[float], time: float) -> int:
+        """The index of the time in `times` nearest to `time`, the earlier on ties."""
+        idx = bisect(times, time)
+        if idx == 0:
+            return 0
+        if idx == len(times):
+            return len(times) - 1
+        if abs(time - times[idx - 1]) <= abs(time - times[idx]):
+            return idx - 1
+        return idx
+
+    def get_nearest_beat_index(self, time: float) -> int | None:
+        beats = self.components
+        if not beats:
+            return None
+        return self._get_nearest_index([beat.time for beat in beats], time)
+
+    def get_nearest_beat_end_index(self, time: float) -> int | None:
+        """
+        The number of beats that end at or before the beat boundary nearest to
+        `time`. Boundaries are where beats start plus where the last beat ends,
+        so a time at the media's end counts every beat. A last beat at or past
+        the media's end has no length, so there is no boundary after it.
+        """
+        beats = self.components
+        if not beats:
+            return None
+        times = [beat.time for beat in beats]
+        last_end = self._get_measure_end(beats, self.measure_count - 1)
+        if last_end is None:
+            # A lone beat has no gap to measure it by: it lasts to the media's end.
+            last_end = max(beats[0].time, get(Get.MEDIA_DURATION))
+        if last_end > times[-1]:
+            times.append(last_end)
+        return self._get_nearest_index(times, time)
+
+    def _get_end_of_last_beat(self) -> tuple[int, int, int]:
+        """
+        Measure index, index in measure and beat count of that measure for the
+        point where the last beat ends.
+        """
+        measure_index, index_in_measure = self.get_measure_index(len(self) - 1)
+        beat_count = self.beats_in_measure[measure_index]
+        if measure_index == self.measure_count - 1:
+            # An incomplete last measure, e.g. a lone final downbeat, ends
+            # inside itself rather than at the next measure.
+            beat_count = max(beat_count, self._get_expected_beats_in_last_measure())
+        if index_in_measure + 1 < beat_count:
+            return measure_index, index_in_measure + 1, beat_count
+        return measure_index + 1, 0, beat_count
+
+    def get_end_metric_position(
+        self, time: float, start: float
+    ) -> MetricPosition | None:
+        """
+        The metric position at which a segment from `start` to `time` ends:
+        where the last beat before it ends, not where the next beat starts. They
+        differ when the next beat is a repeat target. A segment ending at a
+        repeat sign after measure 16 then ends at 17.1, just as one ending on the
+        downbeat of measure 17 does, rather than at the measure the repeat jumps
+        back to. A segment too short to reach past the beat boundary nearest
+        its start, including one after the last beat, ends where it starts.
+        """
+        index = self.get_nearest_beat_end_index(time)
+        if index is None:
+            return None
+        beats = self.components
+        start_index = self.get_nearest_beat_index(start)
+        if index <= self.get_nearest_beat_end_index(start):
+            return beats[start_index].metric_position
+
+        previous = beats[index - 1].metric_position
+        if index < len(beats):
+            position = beats[index].metric_position
+            if position.beat > 1 or position.measure > previous.measure:
+                return position
+        else:
+            _, index_in_measure, beat_count = self._get_end_of_last_beat()
+            if index_in_measure:
+                return MetricPosition(
+                    previous.measure, index_in_measure + 1, beat_count
+                )
+        # The end of a measure not followed by one with a higher number.
+        return MetricPosition(previous.measure + 1, 1, previous.measure_beat_count)
+
+    def _get_unfolded_position(self, beat_end_index: int) -> MetricPosition:
+        """
+        The metric position after `beat_end_index` beats, with measures numbered
+        in the order they are played.
+        """
+        if beat_end_index == len(self):
+            measure_index, index_in_measure, beat_count = self._get_end_of_last_beat()
+        else:
+            measure_index, index_in_measure = self.get_measure_index(beat_end_index)
+            beat_count = self.beats_in_measure[measure_index]
+        return MetricPosition(measure_index + 1, index_in_measure + 1, beat_count)
+
+    def get_metric_interval(self, start: float, end: float) -> MetricInterval | None:
+        """
+        The metric length of the segment from `start` to `end`, counted along
+        the beat grid as it is played: from the beat nearest `start` to the beat
+        boundary nearest `end`. A repeated passage counts once for each pass, so
+        the length is never negative, whatever the measure numbers.
+        """
+        start_index = self.get_nearest_beat_index(start)
+        if start_index is None:
+            return None
+        end_index = self.get_nearest_beat_end_index(end)
+        if end_index <= self.get_nearest_beat_end_index(start):
+            # Too short to reach past the boundary nearest its start: empty.
+            end_index = start_index
+        return self._get_unfolded_position(end_index) - self._get_unfolded_position(
+            start_index
+        )
+
     def get_metric_fraction_by_time(self, time: float) -> float:
         if mf := self.time_to_metric_fraction.get(time):
             return mf
@@ -557,6 +674,12 @@ class BeatTimeline(Timeline):
             beats_on_starting_measure=beats_on_starting_measure,
         )
 
+    def _get_expected_beats_in_last_measure(self) -> int:
+        """How many beats the beat pattern gives the last measure."""
+        if not self.beat_pattern:  # possible in a hand-edited file
+            return 0
+        return self.beat_pattern[(self.measure_count % len(self.beat_pattern)) - 1]
+
     def extend_beats_in_measure(self, amount: int) -> None:
         extension = self._get_beats_in_measure_extension(amount)
 
@@ -564,9 +687,8 @@ class BeatTimeline(Timeline):
             self._beats_in_measure += extension
             return
 
-        bp_index = (self.measure_count % len(self.beat_pattern)) - 1
         is_last_measure_complete = (
-            self._beats_in_measure[-1] >= self.beat_pattern[bp_index]
+            self._beats_in_measure[-1] >= self._get_expected_beats_in_last_measure()
         )
 
         if is_last_measure_complete:

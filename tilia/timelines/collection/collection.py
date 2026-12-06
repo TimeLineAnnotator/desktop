@@ -1,14 +1,13 @@
 from __future__ import annotations
 
 import copy
-from bisect import bisect
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from tilia.exceptions import TimelineValidationError
 from tilia.file.migration import normalize_kind_string
 from tilia.requests import Get, Post, get, post, serve
 from tilia.timelines.audiowave.timeline import AudioWaveTimeline
-from tilia.timelines.base.metric_position import MetricPosition
+from tilia.timelines.base.metric_position import MetricInterval, MetricPosition
 from tilia.timelines.base.timeline import Timeline, TimelineFlag
 from tilia.timelines.beat.timeline import BeatTimeline
 from tilia.timelines.hash_timelines import hash_function
@@ -56,6 +55,8 @@ class Timelines:
             (Get.TIMELINE_BY_ATTR, self.get_timeline_by_attr),
             (Get.TIMELINES_BY_ATTR, self.get_timelines_by_attr),
             (Get.METRIC_POSITION, self.get_metric_position),
+            (Get.METRIC_END_POSITION, self.get_end_metric_position),
+            (Get.METRIC_INTERVAL, self.get_metric_interval),
         }
 
         for request, callback in SERVES:
@@ -396,28 +397,30 @@ class Timelines:
             return None
 
     def get_metric_position(self, time: float) -> MetricPosition | None:
-        if not self.get_timelines_by_type(BeatTimeline):
-            return None
+        """The metric position of the beat nearest to `time`."""
         tl = self.get_beat_timeline_for_measure_calculation()
         if not tl:
             return None
-        beats = tl.components
-        if not beats:
+        beat_index = tl.get_nearest_beat_index(time)
+        if beat_index is None:
             return None
-        times = [beat.get_data("time") for beat in beats]
+        return tl[beat_index].metric_position
 
-        time_idx = bisect(times, time)  # returns the index where the time would go
+    def get_end_metric_position(
+        self, time: float, start: float
+    ) -> MetricPosition | None:
+        """Where a segment from `start` to `time` ends. See BeatTimeline."""
+        tl = self.get_beat_timeline_for_measure_calculation()
+        if not tl:
+            return None
+        return tl.get_end_metric_position(time, start)
 
-        if time_idx == 0:
-            closest_beat = beats[0]  # time is before first beat, get first beat
-        elif time_idx == len(beats):
-            closest_beat = beats[-1]  # time is after last beat, get last beat
-        elif abs(time - times[time_idx - 1]) <= abs(time - times[time_idx]):
-            closest_beat = beats[time_idx - 1]  # previous beat is closer
-        else:
-            closest_beat = beats[time_idx]  # next beat is closer
-
-        return closest_beat.metric_position
+    def get_metric_interval(self, start: float, end: float) -> MetricInterval | None:
+        """The metric length of a segment. See BeatTimeline."""
+        tl = self.get_beat_timeline_for_measure_calculation()
+        if not tl:
+            return None
+        return tl.get_metric_interval(start, end)
 
     def clear(self):
         for timeline in self._timelines.copy():

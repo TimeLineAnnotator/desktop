@@ -3,7 +3,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from tests.mock import Serve, patch_yes_or_no_dialog
-from tests.ui.timelines.beat.interact import click_beat_ui
+from tests.ui.timelines.beat.interact import click_beat_ui, set_measure_number
 from tests.ui.timelines.interact import drag_mouse_in_timeline_view
 from tests.utils import (
     get_command_action,
@@ -380,23 +380,35 @@ DUMMY_MEASURE_NUMBER = 11
 
 
 class TestSetMeasureNumber:
-    @staticmethod
-    def _set_measure_number(number=DUMMY_MEASURE_NUMBER):
-        """Assumes there a beat in the measure is selected"""
-        with Serve(Get.FROM_USER_INT, (True, number)):
+    def test_set_measure_number_through_dialog(self, beat_tlui):
+        commands.execute("timeline.beat.add")
+        beat_tlui.select_element(beat_tlui[0])
+        with Serve(Get.FROM_USER_INT, (True, DUMMY_MEASURE_NUMBER)):
             commands.execute("timeline.beat.set_measure_number")
+        assert beat_tlui.timeline.measure_numbers[0] == DUMMY_MEASURE_NUMBER
+
+    def test_cancelling_the_dialog_keeps_the_number(self, beat_tlui):
+        commands.execute("timeline.beat.add")
+        beat_tlui.select_element(beat_tlui[0])
+        with Serve(Get.FROM_USER_INT, (False, DUMMY_MEASURE_NUMBER)):
+            commands.execute("timeline.beat.set_measure_number")
+        assert beat_tlui.timeline.measure_numbers[0] == 1
 
     def test_set_measure_number_single_measure(self, beat_tlui):
         beat_tlui.create_beat(0)
         beat_tlui.select_element(beat_tlui[0])
-        self._set_measure_number()
+        commands.execute(
+            "timeline.beat.set_measure_number", number=DUMMY_MEASURE_NUMBER
+        )
         assert beat_tlui.timeline.measure_numbers[0] == DUMMY_MEASURE_NUMBER
 
     def test_set_measure_number_twice(self, beat_tlui):
         beat_tlui.create_beat(0)
         beat_tlui.select_element(beat_tlui[0])
-        self._set_measure_number()
-        self._set_measure_number(101)
+        commands.execute(
+            "timeline.beat.set_measure_number", number=DUMMY_MEASURE_NUMBER
+        )
+        commands.execute("timeline.beat.set_measure_number", number=101)
         assert beat_tlui.timeline.measure_numbers[0] == 101
 
     def test_set_measure_number_multiple_measures(self, beat_tlui):
@@ -406,7 +418,9 @@ class TestSetMeasureNumber:
             beat_tlui.create_beat(i / 10)
 
         beat_tlui.select_element(beat_tlui[3])
-        self._set_measure_number()
+        commands.execute(
+            "timeline.beat.set_measure_number", number=DUMMY_MEASURE_NUMBER
+        )
 
         assert beat_tlui.timeline.measure_numbers[1] == DUMMY_MEASURE_NUMBER
 
@@ -417,21 +431,27 @@ class TestSetMeasureNumber:
             beat_tlui.create_beat(i / 10)
 
         beat_tlui.select_element(beat_tlui[1])
-        self._set_measure_number()
+        commands.execute(
+            "timeline.beat.set_measure_number", number=DUMMY_MEASURE_NUMBER
+        )
 
         assert beat_tlui.timeline.measure_numbers[0] == DUMMY_MEASURE_NUMBER
 
     def test_undo_set_measure_number(self, beat_tlui):
         commands.execute("timeline.beat.add")
         beat_tlui.select_element(beat_tlui[0])
-        self._set_measure_number()
+        commands.execute(
+            "timeline.beat.set_measure_number", number=DUMMY_MEASURE_NUMBER
+        )
         commands.execute("edit.undo")
         assert beat_tlui.timeline.measure_numbers[0] == 1
 
     def test_redo_set_measure_number(self, beat_tlui):
         commands.execute("timeline.beat.add")
         beat_tlui.select_element(beat_tlui[0])
-        self._set_measure_number()
+        commands.execute(
+            "timeline.beat.set_measure_number", number=DUMMY_MEASURE_NUMBER
+        )
         commands.execute("edit.undo")
         commands.execute("edit.redo")
         assert beat_tlui.timeline.measure_numbers[0] == DUMMY_MEASURE_NUMBER
@@ -439,14 +459,18 @@ class TestSetMeasureNumber:
     def test_reset_measure_number(self, beat_tlui):
         commands.execute("timeline.beat.add")
         beat_tlui.select_element(beat_tlui[0])
-        self._set_measure_number()
+        commands.execute(
+            "timeline.beat.set_measure_number", number=DUMMY_MEASURE_NUMBER
+        )
         commands.execute("timeline.beat.reset_measure_number")
         assert beat_tlui.timeline.measure_numbers[0] == 1
 
     def test_undo_reset_measure_number(self, beat_tlui):
         commands.execute("timeline.beat.add")
         beat_tlui.select_element(beat_tlui[0])
-        self._set_measure_number()
+        commands.execute(
+            "timeline.beat.set_measure_number", number=DUMMY_MEASURE_NUMBER
+        )
         commands.execute("timeline.beat.reset_measure_number")
         commands.execute("edit.undo")
         assert beat_tlui.timeline.measure_numbers[0] == DUMMY_MEASURE_NUMBER
@@ -454,7 +478,9 @@ class TestSetMeasureNumber:
     def test_redo_reset_measure_number(self, beat_tlui):
         commands.execute("timeline.beat.add")
         beat_tlui.select_element(beat_tlui[0])
-        self._set_measure_number()
+        commands.execute(
+            "timeline.beat.set_measure_number", number=DUMMY_MEASURE_NUMBER
+        )
         commands.execute("timeline.beat.reset_measure_number")
         commands.execute("edit.undo")
         commands.execute("edit.redo")
@@ -467,8 +493,12 @@ class TestSetMeasureNumber:
             beat_tlui.create_beat(i)
 
         beat_tlui.select_element(beat_tlui[1])
-        self._set_measure_number()
-        self._set_measure_number()
+        commands.execute(
+            "timeline.beat.set_measure_number", number=DUMMY_MEASURE_NUMBER
+        )
+        commands.execute(
+            "timeline.beat.set_measure_number", number=DUMMY_MEASURE_NUMBER
+        )
         assert get_displayed_measure_number(beat_tlui[1]) == str(DUMMY_MEASURE_NUMBER)
 
         commands.execute("timeline.beat.reset_measure_number")
@@ -485,12 +515,8 @@ class TestSetMeasureNumber:
             commands.execute("timeline.beat.add")
 
         # Forcing measure 6 before measure 2 leaves the list unsorted.
-        beat_tlui.select_element(beat_tlui[5])
-        self._set_measure_number(6)
-        beat_tlui.deselect_all_elements()
-        beat_tlui.select_element(beat_tlui[1])
-        self._set_measure_number(2)
-        beat_tlui.deselect_all_elements()
+        set_measure_number(beat_tlui, 5, 6)
+        set_measure_number(beat_tlui, 1, 2)
 
         for i in range(3, 6):
             beat_tlui.select_element(beat_tlui[i])
@@ -514,7 +540,7 @@ class TestSetMeasureNumber:
 
         beat_tlui.select_element(beat_tlui[0])
 
-        self._set_measure_number(0)
+        commands.execute("timeline.beat.set_measure_number", number=0)
 
         displayed_measure = [get_displayed_measure_number(b) for b in beat_tlui]
         assert displayed_measure == ["", "1", "", "3"]
@@ -526,7 +552,9 @@ class TestSetMeasureNumber:
         beat_tlui.select_element(beat_tlui[0])
 
         with undoable():
-            self._set_measure_number()
+            commands.execute(
+                "timeline.beat.set_measure_number", number=DUMMY_MEASURE_NUMBER
+            )
             assert beat_tlui.timeline.measure_numbers[0] == DUMMY_MEASURE_NUMBER
 
         @reloadable(tmp_path / "file.tla")
@@ -546,7 +574,9 @@ class TestSetMeasureNumber:
         beat_tlui.timeline.recalculate_measures()
 
         beat_tlui.select_element(beat_tlui[3])
-        self._set_measure_number()
+        commands.execute(
+            "timeline.beat.set_measure_number", number=DUMMY_MEASURE_NUMBER
+        )
 
         with undoable():
             commands.execute("timeline.beat.reset_measure_number")
