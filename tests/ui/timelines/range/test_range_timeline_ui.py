@@ -3782,7 +3782,7 @@ class TestSharedShortcuts:
     ):
         tilia_state.duration = 100
         commands.execute("timeline.range.add_range", start=0, end=30)
-        self._add_hierarchy(hierarchy_tlui, 0, 30, 1)
+        commands.execute("timeline.hierarchy.add", start=0, end=30, level=1)
         # Ctrl-click on empty space bumps range to the top of select order
         # without disturbing the (empty) selection state.
         click_timeline_ui(range_tlui, time=20, modifier="ctrl")
@@ -3798,7 +3798,7 @@ class TestSharedShortcuts:
     ):
         tilia_state.duration = 100
         commands.execute("timeline.range.add_range", start=0, end=30)
-        self._add_hierarchy(hierarchy_tlui, 0, 30, 1)
+        commands.execute("timeline.hierarchy.add", start=0, end=30, level=1)
         click_timeline_ui(hierarchy_tlui, time=20, modifier="ctrl")
         self._seek(15)
 
@@ -3811,15 +3811,16 @@ class TestSharedShortcuts:
         self, range_tlui, hierarchy_tlui, tluis, tilia_state
     ):
         tilia_state.duration = 100
-        a = self._add_range(range_tlui, 0, 10)
-        b = self._add_range(range_tlui, 20, 30)
+        commands.execute("timeline.range.add_range", start=0, end=10)
+        commands.execute("timeline.range.add_range", start=20, end=30)
+        a, b = range_tlui[0], range_tlui[1]
         range_tlui.select_element(a)
         range_tlui.select_element(b)
 
-        h1 = self._add_hierarchy(hierarchy_tlui, 0, 10, 1)
-        h2 = self._add_hierarchy(hierarchy_tlui, 10, 20, 1)
-        hierarchy_tlui.select_element(h1)
-        hierarchy_tlui.select_element(h2)
+        commands.execute("timeline.hierarchy.add", start=0, end=10, level=1)
+        commands.execute("timeline.hierarchy.add", start=10, end=20, level=1)
+        hierarchy_tlui.select_element(hierarchy_tlui[0])
+        hierarchy_tlui.select_element(hierarchy_tlui[1])
 
         click_timeline_ui(range_tlui, time=15, modifier="ctrl")
 
@@ -3832,15 +3833,16 @@ class TestSharedShortcuts:
         self, range_tlui, hierarchy_tlui, tluis, tilia_state
     ):
         tilia_state.duration = 100
-        a = self._add_range(range_tlui, 0, 10)
-        b = self._add_range(range_tlui, 20, 30)
+        commands.execute("timeline.range.add_range", start=0, end=10)
+        commands.execute("timeline.range.add_range", start=20, end=30)
+        a, b = range_tlui[0], range_tlui[1]
         range_tlui.select_element(a)
         range_tlui.select_element(b)
 
-        h1 = self._add_hierarchy(hierarchy_tlui, 0, 10, 1)
-        h2 = self._add_hierarchy(hierarchy_tlui, 10, 20, 1)
-        hierarchy_tlui.select_element(h1)
-        hierarchy_tlui.select_element(h2)
+        commands.execute("timeline.hierarchy.add", start=0, end=10, level=1)
+        commands.execute("timeline.hierarchy.add", start=10, end=20, level=1)
+        hierarchy_tlui.select_element(hierarchy_tlui[0])
+        hierarchy_tlui.select_element(hierarchy_tlui[1])
 
         click_timeline_ui(hierarchy_tlui, time=25, modifier="ctrl")
 
@@ -3853,8 +3855,8 @@ class TestSharedShortcuts:
         self, range_tlui, hierarchy_tlui, tilia_state, tilia_errors
     ):
         tilia_state.duration = 100
-        self._add_range(range_tlui, 0, 10)
-        self._add_hierarchy(hierarchy_tlui, 0, 10, 1)
+        commands.execute("timeline.range.add_range", start=0, end=10)
+        commands.execute("timeline.hierarchy.add", start=0, end=10, level=1)
         self._seek(5)
 
         press_key("s")
@@ -3880,7 +3882,7 @@ class TestSharedShortcuts:
         # resolve between two actions on one kind) — surface an error and
         # don't silently dispatch to whichever name happens to come first.
         tilia_state.duration = 100
-        self._add_range(range_tlui, 0, 10)
+        commands.execute("timeline.range.add_range", start=0, end=10)
 
         post(
             Post.SHARED_SHORTCUT_FIRED,
@@ -3928,13 +3930,3 @@ class TestSharedShortcuts:
         join_action = get_qaction("timeline.range.join_ranges")
         assert join_action.shortcut() == QKeySequence("j")
         assert "\t" not in join_action.text()
-
-    @staticmethod
-    def _add_range(range_tlui, start, end):
-        commands.execute("timeline.range.add_range", start=start, end=end)
-        return range_tlui[len(range_tlui) - 1]
-
-    @staticmethod
-    def _add_hierarchy(hierarchy_tlui, start, end, level):
-        commands.execute("timeline.hierarchy.add", start=start, end=end, level=level)
-        return hierarchy_tlui[len(hierarchy_tlui) - 1]

@@ -45,6 +45,8 @@ class Get(Enum):
     MEDIA_PATH = auto()
     MEDIA_TITLE = auto()
     MEDIA_TYPE = auto()
+    METRIC_END_POSITION = auto()
+    METRIC_INTERVAL = auto()
     METRIC_POSITION = auto()
     PLAYBACK_AREA_WIDTH = auto()
     PLAYER_CLASS = auto()

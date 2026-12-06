@@ -471,14 +471,9 @@ class TestBeatTimeline:
         assert len(tilia.timelines[0]) == 11
         assert tilia.timelines[0][-1].get_data("time") == 10
 
-    @staticmethod
-    def _add_beats(times):
-        for time in times:
-            commands.execute("media.seek", time)
-            commands.execute("timeline.beat.add")
-
     def test_insert_beats_after_deleting_all_beats(self, beat_tlui):
-        self._add_beats(range(8))
+        for time in range(8):
+            commands.execute("timeline.beat.add", time=time)
 
         beat_tlui.select_all_elements()
         commands.execute("timeline.component.delete")
@@ -488,7 +483,8 @@ class TestBeatTimeline:
         assert beat_tlui.timeline.beats_in_measure == []
         assert beat_tlui.timeline.measure_numbers == []
 
-        self._add_beats(range(8))
+        for time in range(8):
+            commands.execute("timeline.beat.add", time=time)
 
         assert beat_tlui.timeline.beats_in_measure == [4, 4]
         assert [
@@ -496,7 +492,8 @@ class TestBeatTimeline:
         ] == [0, 4]
 
     def test_insert_beats_after_deleting_some_beats(self, beat_tlui):
-        self._add_beats(range(8))
+        for time in range(8):
+            commands.execute("timeline.beat.add", time=time)
 
         for element in list(beat_tlui)[4:]:
             beat_tlui.select_element(element)
@@ -504,7 +501,8 @@ class TestBeatTimeline:
 
         assert beat_tlui.timeline.beats_in_measure == [4]
 
-        self._add_beats(range(8, 12))
+        for time in range(8, 12):
+            commands.execute("timeline.beat.add", time=time)
 
         assert beat_tlui.timeline.beats_in_measure == [4, 4]
         assert [
@@ -512,7 +510,8 @@ class TestBeatTimeline:
         ] == [0, 4]
 
     def test_undo_redo_delete_all_beats(self, beat_tlui):
-        self._add_beats(range(8))
+        for time in range(8):
+            commands.execute("timeline.beat.add", time=time)
 
         beat_tlui.select_all_elements()
         with undoable():
@@ -523,7 +522,8 @@ class TestBeatTimeline:
         # whole delete-then-create pass, and reaches delete_components in the
         # middle of it. Restoring a hardcoded True here would re-enable the
         # recomputation for every beat the restore re-creates afterwards.
-        self._add_beats(range(8))
+        for time in range(8):
+            commands.execute("timeline.beat.add", time=time)
         timeline = beat_tlui.timeline
         component_manager = timeline.component_manager
 
@@ -537,7 +537,8 @@ class TestBeatTimeline:
     def test_delete_restores_the_flag_when_a_deletion_raises(self, beat_tlui):
         # Leaving the flag off would silently stop every beat created later in
         # the session from getting any measure data.
-        self._add_beats(range(8))
+        for time in range(8):
+            commands.execute("timeline.beat.add", time=time)
         timeline = beat_tlui.timeline
         component_manager = timeline.component_manager
 
@@ -893,12 +894,6 @@ class TestAddMeasureZero:
         assert len(beat_tl) == 6
 
 
-def add_beats_at(times):
-    for time in times:
-        commands.execute("media.seek", time)
-        commands.execute("timeline.beat.add")
-
-
 class TestMetricPositionInLastMeasure:
     @pytest.mark.parametrize(
         "beat_count,expected_last_measure",
@@ -912,7 +907,8 @@ class TestMetricPositionInLastMeasure:
     def test_beats_in_last_measure_are_numbered_in_order(
         self, beat_tlui, beat_count, expected_last_measure
     ):
-        add_beats_at(range(beat_count))
+        for time in range(beat_count):
+            commands.execute("timeline.beat.add", time=time)
 
         positions = [
             (b.metric_position.measure, b.metric_position.beat)
@@ -928,12 +924,14 @@ class TestMetricPositionInLastMeasure:
         assert positions[8:] == expected_last_measure
 
     def test_single_measure(self, beat_tlui):
-        add_beats_at(range(4))
+        for time in range(4):
+            commands.execute("timeline.beat.add", time=time)
 
         assert [b.metric_position.beat for b in beat_tlui.timeline] == [1, 2, 3, 4]
 
     def test_metric_fractions_of_last_measure(self, beat_tlui):
-        add_beats_at(range(12))
+        for time in range(12):
+            commands.execute("timeline.beat.add", time=time)
         tl = beat_tlui.timeline
 
         assert [tl.time_to_metric_fraction[t] for t in range(8, 12)] == [
@@ -950,14 +948,16 @@ class TestMetricPositionInLastMeasure:
         ]
 
     def test_metric_position_request_in_last_measure(self, beat_tlui):
-        add_beats_at(range(12))
+        for time in range(12):
+            commands.execute("timeline.beat.add", time=time)
 
         position = get(Get.METRIC_POSITION, 11)
 
         assert (position.measure, position.beat) == (3, 4)
 
     def test_last_beat_of_last_measure_after_deleting_a_beat(self, beat_tlui):
-        add_beats_at(range(13))
+        for time in range(13):
+            commands.execute("timeline.beat.add", time=time)
         beat_tlui.select_element(beat_tlui[12])
         commands.execute("timeline.component.delete")
 

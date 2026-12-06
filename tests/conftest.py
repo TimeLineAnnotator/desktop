@@ -91,6 +91,9 @@ class TiliaState:
 
     def reset(self):
         self.app.on_clear()
+        # set_duration(..., scale_timelines=...) leaves the mode on the app,
+        # and the app is shared by every test in the module.
+        self.app.should_scale_timelines = "prompt"
         self.duration = 100
 
         # Reset the current time at once: a smooth movement started here would
