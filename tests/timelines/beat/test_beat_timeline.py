@@ -2,10 +2,16 @@ from unittest.mock import patch
 
 import pytest
 
-from tests.utils import undoable
+from tests.mock import ServeSequence
+from tests.ui.timelines.beat.interact import set_measure_number
+from tests.utils import load_youtube_media, undoable
 from tilia.requests import Get, get
+from tilia.timelines.base.metric_position import MetricPosition
 from tilia.timelines.beat.timeline import BeatTimeline
 from tilia.ui import commands
+
+YOUTUBE_URL_A = "https://www.youtube.com/watch?v=aaaaaaaaaaa"
+YOUTUBE_URL_B = "https://www.youtube.com/watch?v=bbbbbbbbbbb"
 
 
 class TestBeatTimeline:
@@ -967,3 +973,67 @@ class TestMetricPositionInLastMeasure:
             3,
             4,
         ]
+
+
+class TestCrop:
+    # 24 beats at 0..23 s in 4/4, cropped to 10.5 s: beats 0..10 remain, the
+    # last of three measures holding three of them.
+    CROPPED_LENGTH = 10.5
+
+    def test_recalculates_measures(self, beat_tlui, tilia_state):
+        for time in range(24):
+            commands.execute("timeline.beat.add", time=time)
+        tilia_state.set_duration(self.CROPPED_LENGTH, scale_timelines="no")
+
+        beat_tl = beat_tlui.timeline
+        assert len(beat_tl) == 11
+        assert beat_tl.beats_in_measure == [4, 4, 3]
+        assert beat_tl.measure_numbers == [1, 2, 3]
+        assert beat_tl.beats_that_start_measures == [0, 4, 8]
+        assert [b.get_data("is_first_in_measure") for b in beat_tl].count(True) == 3
+
+    def test_updates_metric_positions(self, beat_tlui, tilia_state):
+        for time in range(24):
+            commands.execute("timeline.beat.add", time=time)
+        tilia_state.set_duration(self.CROPPED_LENGTH, scale_timelines="no")
+
+        beat_tl = beat_tlui.timeline
+        # The last measure now has three beats, not four.
+        assert beat_tl[9].metric_position == MetricPosition(3, 2, 3)
+        assert list(beat_tl.time_to_metric_fraction) == list(range(11))
+        assert beat_tl.time_to_metric_fraction[9] == 3.333
+        # Halfway from the last measure's first beat to its second.
+        assert beat_tl.get_metric_fraction_by_time(8.5) == pytest.approx(3.1665)
+
+    def test_drops_forced_display_of_deleted_measures(self, beat_tlui, tilia_state):
+        for time in range(24):
+            commands.execute("timeline.beat.add", time=time)
+        set_measure_number(beat_tlui, 20, 50)
+        assert beat_tlui.timeline.measures_to_force_display == [5]
+
+        tilia_state.set_duration(self.CROPPED_LENGTH, scale_timelines="no")
+
+        assert beat_tlui.timeline.measures_to_force_display == []
+        assert beat_tlui.timeline.measure_numbers == [1, 2, 3]
+
+    def test_undo_and_redo(self, tilia, tilia_state, beat_tlui):
+        load_youtube_media(YOUTUBE_URL_A)
+        tilia_state.set_duration(100, scale_timelines="no")
+        for time in range(24):
+            commands.execute("timeline.beat.add", time=time)
+
+        with undoable():
+            load_youtube_media(YOUTUBE_URL_B)
+            with ServeSequence(Get.FROM_USER_YES_OR_NO, [False, True]):
+                # Like the YouTube engine's answer, which arrives after
+                # load_media returns.
+                tilia.player.on_media_duration_available(
+                    self.CROPPED_LENGTH, requested_video_id=tilia.player.video_id
+                )
+            assert len(beat_tlui) == 11
+
+        assert beat_tlui.timeline.beats_in_measure == [4, 4, 3]
+
+        commands.execute("edit.undo")
+        assert len(beat_tlui) == 24
+        assert beat_tlui.timeline.beats_in_measure == [4] * 6
