@@ -20,6 +20,7 @@ from tilia.ui.timelines.constants import (
     MAX_PLAYBACK_AREA_MARGIN,
     PLAYBACK_AREA_MARGIN,
 )
+from tilia.ui.timelines.hierarchy import HierarchyUI
 from tilia.ui.timelines.scene import TimelineScene
 
 
@@ -533,7 +534,7 @@ class TestHierarchyLabelFont:
         element = hierarchy_tlui[0]
         label = element.label
         level_top = element.body.rect().top()
-        level_height = settings.get("hierarchy_timeline", "level_height_diff")
+        level_height = HierarchyUI.x_increment_per_lvl()
         label_centre = label.y() + label.boundingRect().height() / 2
         assert label_centre == pytest.approx(level_top + level_height / 2)
 

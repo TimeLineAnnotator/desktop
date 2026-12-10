@@ -28,6 +28,7 @@ from tilia.ui.timelines.hierarchy.handles import HierarchyBodyHandle
 from tilia.ui.timelines.hierarchy.key_press_manager import (
     HierarchyTimelineUIKeyPressManager,
 )
+from tilia.ui.timelines.labels import get_label_font_size
 
 
 class HierarchyTimelineUI(TimelineUI):
@@ -50,11 +51,27 @@ class HierarchyTimelineUI(TimelineUI):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        # The label size this timeline's height was last scaled for.
+        self._followed_label_font_size = get_label_font_size("hierarchy_timeline")
         listen(
             self,
             Post.SETTINGS_UPDATED,
             self.on_settings_updated,
         )
+
+    @classmethod
+    def get_additional_args_for_creation(cls) -> tuple[bool, dict[str, int]]:
+        return True, {"height": cls._get_scaled_default_height()}
+
+    @staticmethod
+    def _get_scaled_default_height() -> int:
+        return round(
+            settings.get("hierarchy_timeline", "default_height")
+            * HierarchyUI.level_height_scale()
+        )
+
+    def get_default_height(self) -> int:
+        return self._get_scaled_default_height()
 
     @classmethod
     def register_commands(cls, collection: TimelineUIs):
@@ -124,7 +141,17 @@ class HierarchyTimelineUI(TimelineUI):
 
     def on_settings_updated(self, updated_settings):
         if "hierarchy_timeline" in updated_settings:
-            self.reset_height_if_default_changed()
+            size = get_label_font_size("hierarchy_timeline")
+            old_size, self._followed_label_font_size = (
+                self._followed_label_font_size,
+                size,
+            )
+            if not self.reset_height_if_default_changed() and size != old_size:
+                # Levels scale with the label size, so the timeline does too,
+                # keeping room above them in proportion.
+                get(Get.TIMELINE_COLLECTION).set_timeline_data(
+                    self.id, "height", round(self.get_data("height") * size / old_size)
+                )
             for hierarchy_ui in self:
                 hierarchy_ui.update_label_font()
                 hierarchy_ui.update_position()

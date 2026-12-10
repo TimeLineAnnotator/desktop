@@ -123,8 +123,14 @@ class TimelineUI(ABC):  # noqa: B024
         if default == self._followed_default_height:
             return False
         self._followed_default_height = default
-        get(Get.TIMELINE_COLLECTION).set_timeline_data(self.id, "height", default)
+        get(Get.TIMELINE_COLLECTION).set_timeline_data(
+            self.id, "height", self.get_default_height()
+        )
         return True
+
+    def get_default_height(self) -> int | None:
+        """The height a timeline of this kind starts at."""
+        return self.timeline.default_height
 
     def __iter__(self):
         return iter(self.elements)

@@ -27,7 +27,7 @@ from ...consts import TINT_FACTOR_ON_SELECTION
 from ...coords import time_x_converter
 from ...windows.inspect import HIDE_FIELD, InspectRowKind
 from ..cursors import CursorMixIn
-from ..labels import get_label_font
+from ..labels import get_label_font, get_label_font_size
 from .context_menu import HierarchyContextMenu
 from .handles import HierarchyBodyHandle, HierarchyFrameHandle
 
@@ -163,13 +163,26 @@ class HierarchyUI(TimelineUIElement):
     def seek_time(self):
         return self.get_data("pre_start")
 
-    @staticmethod
-    def base_height() -> int:
-        return settings.get("hierarchy_timeline", "base_height")
+    # The label size that base_height and level_height_diff are set for. Levels
+    # grow and shrink in proportion to the label size.
+    LEVEL_HEIGHTS_FONT_SIZE = 10
 
-    @staticmethod
-    def x_increment_per_lvl() -> int:
-        return settings.get("hierarchy_timeline", "level_height_diff")
+    @classmethod
+    def level_height_scale(cls) -> float:
+        return get_label_font_size("hierarchy_timeline") / cls.LEVEL_HEIGHTS_FONT_SIZE
+
+    @classmethod
+    def base_height(cls) -> int:
+        return round(
+            settings.get("hierarchy_timeline", "base_height") * cls.level_height_scale()
+        )
+
+    @classmethod
+    def x_increment_per_lvl(cls) -> int:
+        return round(
+            settings.get("hierarchy_timeline", "level_height_diff")
+            * cls.level_height_scale()
+        )
 
     def get_cropped_label(self, start_x, end_x, label):
         """
