@@ -518,6 +518,32 @@ class TestHierarchyLabelFont:
         assert len(hierarchy_tlui[0].label.toPlainText()) < len(cropped_small)
 
 
+class TestTimelineNameFont:
+    def test_settings_change_restyles_name(self, marker_tlui):
+        settings.set("general", "timeline_name_font_size", 16)
+        settings.set("general", "timeline_name_bold", True)
+        settings.set("general", "timeline_name_italic", True)
+        settings.set("general", "timeline_name_underline", True)
+
+        post(Post.SETTINGS_UPDATED, ["general"])
+
+        font = marker_tlui.scene.text.font()
+        assert font.pointSize() == 16
+        assert font.bold()
+        assert font.italic()
+        assert font.underline()
+
+    def test_new_timeline_uses_settings(self, tluis):
+        settings.set("general", "timeline_name_font_size", 14)
+        settings.set("general", "timeline_name_italic", True)
+
+        commands.execute("timelines.add.marker", name="name")
+
+        font = tluis[0].scene.text.font()
+        assert font.pointSize() == 14
+        assert font.italic()
+
+
 # The timeline fixtures are resolved inside the test, so without this a test
 # that is the first in its module to need the UI gets a timeline without one.
 @pytest.mark.usefixtures("qtui")
