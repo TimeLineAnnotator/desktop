@@ -107,8 +107,30 @@ class TimelineUI(ABC):  # noqa: B024
 
         self._setup_visibility()
         self._setup_collection_requests()
+        # The default height setting this timeline last followed.
+        self._followed_default_height = self.timeline.default_height
 
         listen(self, Post.WINDOW_OPEN_DONE, self.on_window_open_done)
+
+    def reset_height_if_default_changed(self) -> bool:
+        """
+        Gives the timeline its default height if the default height setting
+        changed since the timeline last followed it. Any other setting change
+        keeps the height it has, such as one set with "Set height". Returns
+        whether the height was reset.
+        """
+        default = self.timeline.default_height
+        if default == self._followed_default_height:
+            return False
+        self._followed_default_height = default
+        get(Get.TIMELINE_COLLECTION).set_timeline_data(
+            self.id, "height", self.get_default_height()
+        )
+        return True
+
+    def get_default_height(self) -> int | None:
+        """The height a timeline of this kind starts at."""
+        return self.timeline.default_height
 
     def __iter__(self):
         return iter(self.elements)
@@ -236,6 +258,7 @@ class TimelineUI(ABC):  # noqa: B024
     def update_is_visible(self):
         self.view.set_is_visible(self.get_data("is_visible"))
         self.collection.update_timeline_uis_position()
+        self.collection.update_left_margin()
         self.collection.update_toolbar_visibility()
 
     def update_height(self):
@@ -248,6 +271,7 @@ class TimelineUI(ABC):  # noqa: B024
 
     def update_name(self):
         self.scene.set_text(self.get_data("name"))
+        self.collection.update_left_margin()
 
     def set_width(self, width):
         self.scene.set_width(int(width))

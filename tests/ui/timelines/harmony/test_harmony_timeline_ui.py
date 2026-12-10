@@ -9,10 +9,12 @@ from tests.ui.timelines.harmony.interact import (
     numeral_part,
 )
 from tests.utils import get_command_action, get_command_names, undoable
-from tilia.requests import Get
+from tilia.requests import Get, Post, post
+from tilia.settings import settings
 from tilia.timelines.harmony.constants import HARMONY_QUALITIES
 from tilia.ui import commands
 from tilia.ui.commands import get_qaction
+from tilia.ui.coords import time_x_converter
 from tilia.ui.dialogs.harmony_params import SelectHarmonyParams
 from tilia.ui.timelines.harmony.constants import QUALITY_TO_ABBREVIATION
 
@@ -1152,3 +1154,99 @@ class TestAddedToneLabel:
         add_harmony(step=1, quality="cadential-six-four", applied_to=4)
 
         assert harmony_tlui.harmonies()[0].label == "V(64)/V"
+
+
+class TestLabelFontSize:
+    @staticmethod
+    def set_size(size, group="harmony_timeline"):
+        settings.set(group, "label_font_size", size)
+        post(Post.SETTINGS_UPDATED, [group])
+
+    def test_settings_change_resizes_labels(self, harmony_tlui):
+        add_harmony()
+        add_mode()
+
+        self.set_size(16)
+
+        assert harmony_tlui.harmonies()[0].body.font().pointSize() == 16
+        assert harmony_tlui.modes()[0].body.font().pointSize() == 16
+
+    def test_new_labels_use_size(self, harmony_tlui):
+        settings.set("harmony_timeline", "label_font_size", 13)
+
+        add_harmony()
+        add_mode()
+
+        assert harmony_tlui.harmonies()[0].body.font().pointSize() == 13
+        assert harmony_tlui.modes()[0].body.font().pointSize() == 13
+
+    def test_resize_keeps_font_family(self, harmony_tlui):
+        add_harmony(1)
+        add_harmony(
+            2,
+            display_mode="custom",
+            custom_text="Ger+6",
+            custom_text_font_type="normal",
+        )
+
+        self.set_size(16)
+
+        analytic, normal = harmony_tlui.harmonies()
+        assert analytic.body.font().family() == "MusAnalysis"
+        assert normal.body.font().family() == "Arial"
+
+    def test_selected_label_stays_bold(self, harmony_tlui):
+        add_harmony()
+        harmony_tlui.select_element(harmony_tlui.harmonies()[0])
+
+        self.set_size(16)
+
+        assert harmony_tlui.harmonies()[0].body.font().bold()
+
+    def test_mode_name_follows_size(self, harmony_tlui):
+        add_mode(type="dorian")
+
+        self.set_size(16)
+
+        # The mode name is drawn in its own font, apart from the tonic.
+        mode_name = harmony_tlui.modes()[0].body.document().find("Dorian")
+        assert mode_name.charFormat().fontPointSize() == 16
+
+    def test_label_stays_centred_on_its_time(self, harmony_tlui):
+        add_harmony(10)
+
+        self.set_size(20)
+
+        body = harmony_tlui.harmonies()[0].body
+        assert body.x() + body.boundingRect().width() / 2 == pytest.approx(
+            time_x_converter.get_x_by_time(10)
+        )
+
+    def test_level_height_follows_size(self, harmony_tlui):
+        self.set_size(16)
+
+        assert harmony_tlui.get_data("level_height") == 56
+        assert harmony_tlui.view.height() == 56 * harmony_tlui.get_data(
+            "visible_level_count"
+        )
+
+    def test_default_size_keeps_level_height(self, harmony_tlui):
+        self.set_size(10)
+
+        assert harmony_tlui.get_data("level_height") == 35
+
+    def test_new_timeline_uses_level_height(self, tluis):
+        settings.set("harmony_timeline", "label_font_size", 16)
+
+        commands.execute("timelines.add.harmony", name="")
+
+        assert tluis[0].get_data("level_height") == 56
+
+    def test_other_kinds_settings_dont_apply(self, harmony_tlui):
+        add_harmony()
+        settings.set("marker_timeline", "label_font_size", 20)
+
+        post(Post.SETTINGS_UPDATED, ["marker_timeline"])
+
+        assert harmony_tlui.harmonies()[0].body.font().pointSize() == 10
+        assert harmony_tlui.get_data("level_height") == 35

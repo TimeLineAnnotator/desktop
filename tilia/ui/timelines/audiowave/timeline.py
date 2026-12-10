@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from tilia.requests import Get, Post, get, listen
+from tilia.requests import Post, listen
 from tilia.timelines.audiowave.timeline import AudioWaveTimeline
 from tilia.ui.timelines.audiowave.element import AmplitudeBarUI
 from tilia.ui.timelines.base.timeline import TimelineUI
@@ -27,9 +27,7 @@ class AudioWaveTimelineUI(TimelineUI):
 
     def on_settings_updated(self, updated_settings):
         if "audiowave_timeline" in updated_settings:
-            get(Get.TIMELINE_COLLECTION).set_timeline_data(
-                self.id, "height", self.timeline.default_height
-            )
+            self.reset_height_if_default_changed()
             self.timeline.refresh()
 
     def on_horizontal_arrow_press(self, arrow: str):
