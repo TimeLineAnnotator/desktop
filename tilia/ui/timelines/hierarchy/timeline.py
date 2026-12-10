@@ -126,6 +126,7 @@ class HierarchyTimelineUI(TimelineUI):
         if "hierarchy_timeline" in updated_settings:
             self.reset_height_if_default_changed()
             for hierarchy_ui in self:
+                hierarchy_ui.update_label_font()
                 hierarchy_ui.update_position()
                 hierarchy_ui.update_color()
 

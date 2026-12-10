@@ -42,6 +42,7 @@ class MarkerTimelineUI(TimelineUI):
         if "marker_timeline" in updated_settings:
             self.reset_height_if_default_changed()
             for marker_ui in self:
+                marker_ui.label.update_font()
                 marker_ui.update_time()
                 marker_ui.update_color()
 

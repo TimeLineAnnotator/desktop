@@ -3,6 +3,7 @@ from PySide6.QtWidgets import QDialogButtonBox
 
 from tilia.requests import Post, listen, post, stop_listening
 from tilia.settings import settings
+from tilia.ui import commands
 from tilia.ui.enums import ScrollType
 from tilia.ui.windows import WindowKind
 
@@ -91,3 +92,14 @@ class TestRestoreDefaults:
         stop_listening(listener, Post.SETTINGS_UPDATED)
 
         assert updates == []
+
+    def test_restores_label_fonts(self, settings_window, hierarchy_tlui):
+        commands.execute("timeline.hierarchy.add", start=0, end=10, level=1, label="a")
+        settings_window.settings["hierarchy_timeline"]["label_bold"].setChecked(True)
+        settings_window.apply_fields()
+        assert hierarchy_tlui[0].label.font().bold()
+
+        self.restore_defaults(settings_window)
+
+        assert not hierarchy_tlui[0].label.font().bold()
+        assert settings.get("hierarchy_timeline", "label_bold") is False

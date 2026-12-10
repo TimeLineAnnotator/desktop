@@ -87,7 +87,14 @@ class SettingsManager(QObject):
             "default_color": "#3399FF",
             "max_divisions": 2500,
         },
-        "beat_timeline": {"display_measure_periodicity": 4, "default_height": 35},
+        "beat_timeline": {
+            "display_measure_periodicity": 4,
+            "default_height": 35,
+            "label_font_size": 10,
+            "label_bold": "false",
+            "label_italic": "false",
+            "label_underline": "false",
+        },
         "hierarchy_timeline": {
             "default_height": 120,
             "default_colors": [
@@ -108,12 +115,20 @@ class SettingsManager(QObject):
             "divider_height": 10,
             "prompt_create_level_below": "true",
             "merge_separator": "|",
+            "label_font_size": 10,
+            "label_bold": "false",
+            "label_italic": "false",
+            "label_underline": "false",
         },
         "marker_timeline": {
             "default_height": 30,
             "marker_width": 8,
             "marker_height": 10,
             "default_color": "#999999",
+            "label_font_size": 10,
+            "label_bold": "false",
+            "label_italic": "false",
+            "label_underline": "false",
         },
         "score_timeline": {
             "default_height": 160,
@@ -133,6 +148,10 @@ class SettingsManager(QObject):
             "merge_separator": "|",
             "always_show_extensions": "false",
             "split_all_rows": "false",
+            "label_font_size": 8,
+            "label_bold": "false",
+            "label_italic": "false",
+            "label_underline": "false",
         },
         "PDF_timeline": {
             "default_height": 30,
