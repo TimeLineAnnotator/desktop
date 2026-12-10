@@ -124,9 +124,7 @@ class HierarchyTimelineUI(TimelineUI):
 
     def on_settings_updated(self, updated_settings):
         if "hierarchy_timeline" in updated_settings:
-            get(Get.TIMELINE_COLLECTION).set_timeline_data(
-                self.id, "height", self.timeline.default_height
-            )
+            self.reset_height_if_default_changed()
             for hierarchy_ui in self:
                 hierarchy_ui.update_position()
                 hierarchy_ui.update_color()

@@ -107,8 +107,24 @@ class TimelineUI(ABC):  # noqa: B024
 
         self._setup_visibility()
         self._setup_collection_requests()
+        # The default height setting this timeline last followed.
+        self._followed_default_height = self.timeline.default_height
 
         listen(self, Post.WINDOW_OPEN_DONE, self.on_window_open_done)
+
+    def reset_height_if_default_changed(self) -> bool:
+        """
+        Gives the timeline its default height if the default height setting
+        changed since the timeline last followed it. Any other setting change
+        keeps the height it has, such as one set with "Set height". Returns
+        whether the height was reset.
+        """
+        default = self.timeline.default_height
+        if default == self._followed_default_height:
+            return False
+        self._followed_default_height = default
+        get(Get.TIMELINE_COLLECTION).set_timeline_data(self.id, "height", default)
+        return True
 
     def __iter__(self):
         return iter(self.elements)

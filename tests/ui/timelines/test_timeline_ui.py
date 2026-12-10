@@ -9,11 +9,12 @@ from tests.ui.timelines.interact import (
 )
 from tests.utils import undoable
 from tilia.requests import Get, Post, post
+from tilia.settings import settings
 from tilia.timelines.component_kinds import ComponentKind
 from tilia.timelines.marker.timeline import MarkerTimeline
 from tilia.ui import commands
 from tilia.ui.timelines.base.timeline import TimelineUI
-from tilia.ui.timelines.collection.collection import TimelineSelector
+from tilia.ui.timelines.collection.collection import HEIGHT_IS_SET, TimelineSelector
 
 
 def get_time_shifted_args(args: dict[str, int], d_time) -> dict[str, int]:
@@ -413,3 +414,54 @@ def test_ensure_timeline_ui_subclasses_is_only_called_once():
         for _ in range(50):
             TimelineUI.subclasses()
         assert wrapped.call_count == 1
+
+
+# The timeline fixtures are resolved inside the test, so without this a test
+# that is the first in its module to need the UI gets a timeline without one.
+@pytest.mark.usefixtures("qtui")
+class TestHeightOnSettingsChange:
+    @staticmethod
+    def update(group, setting, value):
+        settings.set(group, setting, value)
+        post(Post.SETTINGS_UPDATED, [group])
+
+    @pytest.mark.parametrize(
+        "tlui, group, setting, value",
+        [
+            ("hierarchy_tlui", "hierarchy_timeline", "merge_separator", "/"),
+            ("audiowave_tlui", "audiowave_timeline", "default_color", "#000000"),
+        ],
+    )
+    def test_other_setting_keeps_set_height(self, tlui, group, setting, value, request):
+        tlui = request.getfixturevalue(tlui)
+        commands.execute("timeline.set_height", tlui, 300)
+
+        self.update(group, setting, value)
+
+        assert tlui.get_data("height") == 300
+
+    @pytest.mark.parametrize(
+        "tlui, group",
+        [
+            ("hierarchy_tlui", "hierarchy_timeline"),
+            ("audiowave_tlui", "audiowave_timeline"),
+            ("marker_tlui", "marker_timeline"),
+            ("slider_tlui", "slider_timeline"),
+        ],
+    )
+    def test_default_height_change_resets_height(self, tlui, group, request):
+        tlui = request.getfixturevalue(tlui)
+        if tlui.timeline_class in HEIGHT_IS_SET:
+            commands.execute("timeline.set_height", tlui, 300)
+
+        self.update(group, "default_height", 150)
+
+        assert tlui.get_data("height") == 150
+
+    def test_set_height_survives_after_default_height_change(self, hierarchy_tlui):
+        self.update("hierarchy_timeline", "default_height", 150)
+        commands.execute("timeline.set_height", hierarchy_tlui, 300)
+
+        self.update("hierarchy_timeline", "merge_separator", "/")
+
+        assert hierarchy_tlui.get_data("height") == 300

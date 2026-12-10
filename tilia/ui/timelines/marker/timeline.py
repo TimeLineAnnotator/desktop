@@ -40,9 +40,7 @@ class MarkerTimelineUI(TimelineUI):
 
     def on_settings_updated(self, updated_settings):
         if "marker_timeline" in updated_settings:
-            get(Get.TIMELINE_COLLECTION).set_timeline_data(
-                self.id, "height", self.timeline.default_height
-            )
+            self.reset_height_if_default_changed()
             for marker_ui in self:
                 marker_ui.update_time()
                 marker_ui.update_color()
