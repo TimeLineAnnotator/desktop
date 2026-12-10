@@ -45,6 +45,7 @@ from tilia.ui.timelines.base.element_manager import ElementManager
 from tilia.ui.timelines.base.timeline import TimelineUI, with_elements
 from tilia.ui.timelines.collection.import_ import _on_import_to_timeline
 from tilia.ui.timelines.constants import (
+    MAX_PLAYBACK_AREA_MARGIN,
     MAX_PLAYBACK_WIDTH,
     PIXELS_PER_SECOND,
     PLAYBACK_AREA_MARGIN,
@@ -742,7 +743,8 @@ class TimelineUIs:
 
     def update_left_margin(self) -> None:
         """Widens the left margin so that every visible timeline name shows
-        in full, or narrows it back to its default."""
+        in full, up to MAX_PLAYBACK_AREA_MARGIN, or narrows it back to its
+        default. Names too long even for the widest margin are elided."""
         margin = math.ceil(
             max(
                 [PLAYBACK_AREA_MARGIN]
@@ -753,6 +755,7 @@ class TimelineUIs:
                 ]
             )
         )
+        margin = min(margin, MAX_PLAYBACK_AREA_MARGIN)
         if margin == get(Get.LEFT_MARGIN_X):
             return
 

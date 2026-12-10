@@ -1,10 +1,10 @@
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QBrush, QColor, QFont, QPen
+from PySide6.QtGui import QBrush, QColor, QFont, QFontMetricsF, QPen
 from PySide6.QtWidgets import QGraphicsRectItem, QGraphicsScene
 
 from tilia.requests import Post, listen
 from tilia.settings import settings
-from tilia.ui.timelines.labels import get_font
+from tilia.ui.timelines.labels import elide_text, get_font
 
 
 class TimelineScene(QGraphicsScene):
@@ -34,6 +34,7 @@ class TimelineScene(QGraphicsScene):
         )
 
     def _setup_text(self, text: str):
+        self.full_text = ""
         self.text = self.addText("", self.text_font)
         self.text.setDefaultTextColor(QColor("black"))
         self.set_text(text)
@@ -44,21 +45,35 @@ class TimelineScene(QGraphicsScene):
 
     def update_text_font(self) -> None:
         self.text.setFont(self.text_font)
-        self.text.setPos(*self.text_pos)
+        self._update_displayed_text()
+
+    @property
+    def _text_padding(self) -> float:
+        """Horizontal space the margin keeps around the name's glyphs."""
+        return (
+            self.LABEL_Y_MARGIN
+            + 2 * self.text.document().documentMargin()
+            + self.LABEL_RIGHT_MARGIN
+        )
 
     @property
     def text_width(self) -> float:
         """Width the left margin needs to show the whole name."""
-        if not self.text.toPlainText():
+        if not self.full_text:
             return 0
         return (
-            self.LABEL_Y_MARGIN
-            + self.text.boundingRect().width()
-            + self.LABEL_RIGHT_MARGIN
+            QFontMetricsF(self.text.font()).horizontalAdvance(self.full_text)
+            + self._text_padding
         )
 
     def set_left_margin(self, value: int) -> None:
         self.text_bg.setRect(0, 0, value, self.height())
+        self._update_displayed_text()
+
+    def _update_displayed_text(self) -> None:
+        """Shows the name, elided if it is too long for the margin."""
+        available = self.text_bg.rect().width() - self._text_padding
+        self.text.setPlainText(elide_text(self.full_text, self.text.font(), available))
         self.text.setPos(*self.text_pos)
 
     def _setup_text_bg(self, width):
@@ -122,9 +137,9 @@ class TimelineScene(QGraphicsScene):
         self.setSceneRect(x, y, value, h)
         self.text.setPos(*self.text_pos)
 
-    def set_text(self, value):
-        self.text.setPlainText(value)
-        self.text.setPos(*self.text_pos)
+    def set_text(self, value: str) -> None:
+        self.full_text = value
+        self._update_displayed_text()
 
     @property
     def text_pos(self) -> tuple[float, float]:

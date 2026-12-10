@@ -16,7 +16,10 @@ from tilia.ui import commands
 from tilia.ui.coords import time_x_converter
 from tilia.ui.timelines.base.timeline import TimelineUI
 from tilia.ui.timelines.collection.collection import HEIGHT_IS_SET, TimelineSelector
-from tilia.ui.timelines.constants import PLAYBACK_AREA_MARGIN
+from tilia.ui.timelines.constants import (
+    MAX_PLAYBACK_AREA_MARGIN,
+    PLAYBACK_AREA_MARGIN,
+)
 from tilia.ui.timelines.scene import TimelineScene
 
 
@@ -626,6 +629,24 @@ class TestTimelineNameAlignment:
         assert end <= get(Get.LEFT_MARGIN_X) - TimelineScene.LABEL_RIGHT_MARGIN
 
 
+VERY_LONG_NAME = (
+    "A timeline name so long that not even the widest left margin can show all"
+    " of it, however much room the window has"
+)
+
+
+def is_elided(displayed: str, full: str) -> bool:
+    """Whether displayed is the start of full followed by an elision mark.
+
+    Qt ends an elided text with "…", or with "..." where the font has no "…"
+    (Windows CI), so either counts.
+    """
+    for mark in ("…", "..."):
+        if displayed.endswith(mark) and full.startswith(displayed[: -len(mark)]):
+            return displayed != full
+    return False
+
+
 class TestNameFitsInLeftMargin:
     LONG_NAME = "A timeline name far too long for the default margin"
 
@@ -700,6 +721,61 @@ class TestNameFitsInLeftMargin:
         commands.execute("timeline.delete", tluis[0], confirm=False)
 
         assert get(Get.LEFT_MARGIN_X) == PLAYBACK_AREA_MARGIN
+
+    def test_margin_stops_at_maximum(self, tluis):
+        commands.execute("timelines.add.marker", name=VERY_LONG_NAME)
+
+        assert get(Get.LEFT_MARGIN_X) == MAX_PLAYBACK_AREA_MARGIN
+        assert tluis[0].scene.text_bg.rect().width() == MAX_PLAYBACK_AREA_MARGIN
+
+    def test_name_too_long_for_maximum_is_elided(self, tluis):
+        commands.execute("timelines.add.marker", name=VERY_LONG_NAME)
+
+        assert is_elided(tluis[0].displayed_name, VERY_LONG_NAME)
+        assert tluis[0].get_data("name") == VERY_LONG_NAME
+        end = tluis[0].scene.text.pos().x() + tluis[0].scene.text.boundingRect().width()
+        assert end <= MAX_PLAYBACK_AREA_MARGIN - TimelineScene.LABEL_RIGHT_MARGIN
+
+    def test_shorter_names_are_not_elided_at_maximum(self, tluis):
+        commands.execute("timelines.add.marker", name=self.LONG_NAME)
+        commands.execute("timelines.add.marker", name=VERY_LONG_NAME)
+
+        assert tluis[0].displayed_name == self.LONG_NAME
+
+    def test_rename_to_name_too_long_elides_it(self, tluis):
+        commands.execute("timelines.add.marker", name="short")
+
+        with undoable():
+            commands.execute("timeline.set_name", tluis[0], name=VERY_LONG_NAME)
+        assert is_elided(tluis[0].displayed_name, VERY_LONG_NAME)
+
+        commands.execute("edit.undo")
+        assert tluis[0].displayed_name == "short"
+        assert get(Get.LEFT_MARGIN_X) == PLAYBACK_AREA_MARGIN
+
+    def test_larger_name_font_elides_name_past_maximum(self, tluis):
+        commands.execute("timelines.add.marker", name=self.LONG_NAME)
+
+        settings.set("general", "timeline_name_font_size", 30)
+        post(Post.SETTINGS_UPDATED, ["general"])
+        assert get(Get.LEFT_MARGIN_X) == MAX_PLAYBACK_AREA_MARGIN
+        assert is_elided(tluis[0].displayed_name, self.LONG_NAME)
+
+        settings.set("general", "timeline_name_font_size", 10)
+        post(Post.SETTINGS_UPDATED, ["general"])
+        assert tluis[0].displayed_name == self.LONG_NAME
+        assert get(Get.LEFT_MARGIN_X) < MAX_PLAYBACK_AREA_MARGIN
+
+    def test_elided_name_is_aligned_right(self, tluis):
+        settings.set("general", "timeline_name_alignment", "right")
+
+        commands.execute("timelines.add.marker", name=VERY_LONG_NAME)
+
+        text = tluis[0].scene.text
+        end = text.pos().x() + text.boundingRect().width()
+        assert end == pytest.approx(
+            MAX_PLAYBACK_AREA_MARGIN - TimelineScene.LABEL_RIGHT_MARGIN
+        )
 
     def test_larger_name_font_widens_margin(self, tluis):
         name = "Bars"

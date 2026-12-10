@@ -1,5 +1,7 @@
 PLAYBACK_AREA_WIDTH = 1400
 PLAYBACK_AREA_MARGIN = 100
+# The left margin widens to fit timeline names up to this; longer names are elided.
+MAX_PLAYBACK_AREA_MARGIN = 400
 PIXELS_PER_SECOND = 50
 WIDGET_MAX_SIZE = (1 << 24) - 1
 MAX_PLAYBACK_WIDTH = WIDGET_MAX_SIZE - 2 * PLAYBACK_AREA_MARGIN
