@@ -1,6 +1,7 @@
 import pytest
+from PySide6.QtWidgets import QDialogButtonBox
 
-from tilia.requests import Post, post
+from tilia.requests import Post, listen, post, stop_listening
 from tilia.settings import settings
 from tilia.ui.enums import ScrollType
 from tilia.ui.windows import WindowKind
@@ -34,3 +35,59 @@ def test_auto_scroll_is_chosen_from_its_options(settings_window):
     settings_window.apply_fields()
 
     assert settings.get("general", "auto-scroll") is ScrollType.CONTINUOUS
+
+
+class TestRestoreDefaults:
+    @staticmethod
+    def restore_defaults(window):
+        window.button_box.button(
+            QDialogButtonBox.StandardButton.RestoreDefaults
+        ).click()
+
+    @staticmethod
+    def record_updates(get_value=lambda: None):
+        """Records each announced settings update, with get_value() at the time."""
+        updates = []
+
+        class Listener:
+            pass
+
+        listener = Listener()
+        listen(
+            listener,
+            Post.SETTINGS_UPDATED,
+            lambda groups: updates.append((groups, get_value())),
+        )
+        return listener, updates
+
+    def test_listeners_read_restored_settings(self, settings_window):
+        settings_window.settings["range_timeline"]["split_all_rows"].setChecked(True)
+        settings_window.apply_fields()
+        listener, updates = self.record_updates(
+            lambda: settings.get("range_timeline", "split_all_rows")
+        )
+
+        self.restore_defaults(settings_window)
+        stop_listening(listener, Post.SETTINGS_UPDATED)
+
+        # A boolean, not the "false" it is written as in the defaults.
+        assert updates == [(["range_timeline"], False)]
+
+    def test_announces_only_changed_groups(self, settings_window):
+        widget = settings_window.settings["range_timeline"]["default_row_height"]
+        widget.setValue(widget.value() + 10)
+        settings_window.apply_fields()
+        listener, updates = self.record_updates()
+
+        self.restore_defaults(settings_window)
+        stop_listening(listener, Post.SETTINGS_UPDATED)
+
+        assert [groups for groups, _ in updates] == [["range_timeline"]]
+
+    def test_announces_nothing_without_changes(self, settings_window):
+        listener, updates = self.record_updates()
+
+        self.restore_defaults(settings_window)
+        stop_listening(listener, Post.SETTINGS_UPDATED)
+
+        assert updates == []
