@@ -730,7 +730,7 @@ class HierarchyLabel(CursorMixIn, QGraphicsTextItem):
 
     def get_point(self, x: float, tl_height, level):
         x = x - self.boundingRect().width() / 2
-        y = (
+        top = (
             tl_height
             - HierarchyUI.Y_OFFSET
             - (
@@ -738,6 +738,13 @@ class HierarchyLabel(CursorMixIn, QGraphicsTextItem):
                 + ((level - 1) * HierarchyUI.x_increment_per_lvl())
             )
         )
+        # Centred in the part of the body that lower levels leave visible.
+        visible_height = (
+            HierarchyUI.base_height()
+            if level == 1
+            else HierarchyUI.x_increment_per_lvl()
+        )
+        y = top + (visible_height - self.boundingRect().height()) / 2
         return QPointF(x, y)
 
     def set_position(self, x, tl_height, level):

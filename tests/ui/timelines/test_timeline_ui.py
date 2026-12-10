@@ -517,6 +517,20 @@ class TestHierarchyLabelFont:
 
         assert len(hierarchy_tlui[0].label.toPlainText()) < len(cropped_small)
 
+    def test_label_is_centred_in_its_level(self, hierarchy_tlui):
+        commands.execute(
+            "timeline.hierarchy.add", start=0, end=50, level=2, label="label"
+        )
+        settings.set("hierarchy_timeline", "label_font_size", 8)
+        post(Post.SETTINGS_UPDATED, ["hierarchy_timeline"])
+
+        element = hierarchy_tlui[0]
+        label = element.label
+        level_top = element.body.rect().top()
+        level_height = settings.get("hierarchy_timeline", "level_height_diff")
+        label_centre = label.y() + label.boundingRect().height() / 2
+        assert label_centre == pytest.approx(level_top + level_height / 2)
+
 
 class TestTimelineNameFont:
     def test_settings_change_restyles_name(self, marker_tlui):
