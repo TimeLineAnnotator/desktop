@@ -1,7 +1,7 @@
 import music21
 
 from tilia import errors
-from tilia.requests import Get, get
+from tilia.requests import Get, Post, get, listen
 from tilia.timelines.component_kinds import ComponentKind
 from tilia.timelines.harmony.timeline import HarmonyTimeline
 from tilia.ui.timelines.base.element import TimelineUIElement
@@ -17,6 +17,7 @@ from tilia.ui.timelines.copy_paste import (
 from tilia.ui.timelines.harmony import HarmonyUI, ModeUI
 from tilia.ui.timelines.harmony.context_menu import HarmonyTimelineUIContextMenu
 from tilia.ui.timelines.harmony.toolbar import HarmonyTimelineToolbar
+from tilia.ui.timelines.labels import get_label_font_size
 
 from ...menus import HarmonyMenu
 from . import level_label
@@ -30,13 +31,40 @@ class HarmonyTimelineUI(TimelineUI):
     timeline_class = HarmonyTimeline
     menu_class = HarmonyMenu
 
+    # Levels are as tall as their labels need: 35 px at the default 10 pt.
+    LEVEL_HEIGHT_PER_POINT = 3.5
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.UPDATE_TRIGGERS = self.UPDATE_TRIGGERS + [
             "level_count",
+            "level_height",
             "visible_level_count",
         ]
         self._setup_level_labels()
+        listen(self, Post.SETTINGS_UPDATED, self.on_settings_updated)
+
+    @classmethod
+    def get_level_height(cls) -> int:
+        """The level height that fits labels at the size set for them."""
+        return round(
+            cls.LEVEL_HEIGHT_PER_POINT * get_label_font_size("harmony_timeline")
+        )
+
+    @classmethod
+    def get_additional_args_for_creation(cls) -> tuple[bool, dict[str, int]]:
+        return True, {"level_height": cls.get_level_height()}
+
+    def on_settings_updated(self, updated_settings: list[str]) -> None:
+        if "harmony_timeline" in updated_settings:
+            get(Get.TIMELINE_COLLECTION).set_timeline_data(
+                self.id, "level_height", self.get_level_height()
+            )
+            for element in self:
+                element.body.update_font_size()
+                # Redraws the label (a key's mode name has its own size) and
+                # centres it again on its time.
+                element.update_label()
 
     @classmethod
     def register_commands(cls, collection: TimelineUIs):
@@ -125,6 +153,10 @@ class HarmonyTimelineUI(TimelineUI):
 
     def update_level_count(self):
         self.update_height()
+
+    def update_level_height(self) -> None:
+        self.update_height()
+        self.update_level_labels()
 
     def update_height(self):
         new_height = self.get_data("level_height") * self.get_data(

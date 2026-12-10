@@ -20,6 +20,11 @@ def elide_text(text: str, font: QFont, max_width: float) -> str:
     )
 
 
+def get_label_font_size(settings_group: str) -> int:
+    """Return the label font size set in `settings_group`."""
+    return settings.get(settings_group, "label_font_size")
+
+
 def get_label_font(settings_group: str, family: str = "Arial") -> QFont:
     """Return the font set for labels in `settings_group`.
 

@@ -161,7 +161,10 @@ class SettingsManager(QObject):
         "PDF_timeline": {
             "default_height": 30,
         },
-        "harmony_timeline": {"default_harmony_display_mode": "roman"},
+        "harmony_timeline": {
+            "default_harmony_display_mode": "roman",
+            "label_font_size": 10,
+        },
         "dev": {"log_requests": "false", "max_stored_logs": 100},
     }
 
