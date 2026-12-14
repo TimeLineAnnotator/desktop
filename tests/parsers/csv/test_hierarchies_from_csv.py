@@ -212,7 +212,7 @@ def test_component_creation_fail_reason_gets_into_errors(
             Path(),
         )
 
-    assert_in_errors("101", errors)
+    assert_in_errors("01:41.0", errors)
 
 
 def _four_beats_two_to_a_measure(beat_tlui, tilia_state):
