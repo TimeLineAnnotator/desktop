@@ -1,6 +1,7 @@
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence
+from PySide6.QtWidgets import QDialogButtonBox
 
 from tests.ui.timelines.interact import press_key
 from tilia.requests import Post, post
@@ -39,6 +40,44 @@ def test_auto_scroll_is_chosen_from_its_options(settings_window):
     settings_window.apply_fields()
 
     assert settings.get("general", "auto-scroll") is ScrollType.CONTINUOUS
+
+
+def click_apply(window):
+    window.button_box.button(QDialogButtonBox.StandardButton.Apply).click()
+
+
+class TestApply:
+    def test_apply_keeps_scroll_position(self, settings_window):
+        scroll_bar = settings_window.scroll_area.verticalScrollBar()
+        assert scroll_bar.maximum() > 0, "the settings list should need scrolling"
+        scroll_bar.setValue(scroll_bar.maximum() // 2)
+        scrolled_to = scroll_bar.value()
+
+        widget = settings_window.settings["range_timeline"]["default_row_height"]
+        widget.setValue(widget.value() + 10)
+        click_apply(settings_window)
+
+        assert settings_window.scroll_area.verticalScrollBar().value() == scrolled_to
+
+    def test_apply_keeps_the_edited_widget(self, settings_window):
+        widget = settings_window.settings["range_timeline"]["default_row_height"]
+        widget.setValue(widget.value() + 10)
+        click_apply(settings_window)
+
+        assert (
+            settings_window.settings["range_timeline"]["default_row_height"] is widget
+        )
+
+    def test_reverting_an_applied_setting_applies_again(self, settings_window):
+        original = settings.get("range_timeline", "default_row_height")
+        widget = settings_window.settings["range_timeline"]["default_row_height"]
+
+        widget.setValue(original + 10)
+        click_apply(settings_window)
+        widget.setValue(original)
+        click_apply(settings_window)
+
+        assert settings.get("range_timeline", "default_row_height") == original
 
 
 class TestShortcut:

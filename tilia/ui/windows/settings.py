@@ -150,10 +150,13 @@ class SettingsWindow(QDialog):
         self.clear_layout()
         self.setup_layout()
 
-    def apply_fields(self):
+    def apply_fields(self) -> None:
+        # The widgets are kept as they are: rebuilding them would scroll the list
+        # back to its top. A value that is normalised when saved (text is
+        # lower-cased, blank lines are dropped) keeps showing as typed until the
+        # window is reopened. settings_original is the live settings dict (see
+        # populate), so it already holds the applied values.
         self._save_edits(self._get_edits())
-        self.clear_layout()
-        self.setup_layout()
 
     def closeEvent(self, event):
         post(Post.WINDOW_CLOSE_DONE, WindowKind.SETTINGS)
