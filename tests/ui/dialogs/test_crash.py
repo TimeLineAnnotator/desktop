@@ -1,9 +1,32 @@
 from unittest.mock import patch
 
+from PySide6.QtCore import Qt
+
 from tilia.ui.dialogs.crash import CrashDialog, CrashSupportDialog
+
+EXCEPTION_INFO = (
+    "Traceback (most recent call last):\n"
+    '  File "tilia/ui/commands.py", line 104, in <lambda>\n'
+    "    action.triggered.connect(lambda *_: execute(name))\n"
+    "RuntimeError: a < b"
+)
 
 
 class TestCrashDialog:
+    def test_traceback_is_shown_as_plain_text(self):
+        crash_dialog = CrashDialog(EXCEPTION_INFO)
+
+        assert crash_dialog.traceback_view.toPlainText() == EXCEPTION_INFO
+
+    def test_traceback_is_selectable(self):
+        crash_dialog = CrashDialog(EXCEPTION_INFO)
+
+        view = crash_dialog.traceback_view
+        assert view.isReadOnly()
+        assert (
+            view.textInteractionFlags() & Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+
     def test_contact_support_opens_dialog(self):
         crash_dialog = CrashDialog("exception message")
         with patch("tilia.ui.dialogs.crash.CrashSupportDialog") as support_dialog:
