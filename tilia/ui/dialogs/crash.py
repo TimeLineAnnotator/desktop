@@ -5,17 +5,16 @@ from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QFormLayout,
-    QFrame,
     QLabel,
     QLineEdit,
     QPushButton,
-    QScrollArea,
     QVBoxLayout,
 )
 
 from tilia.log import logger
 from tilia.requests.get import Get, get
 from tilia.settings import settings
+from tilia.ui.dialogs.error import TracebackView
 from tilia.utils import open_with_os
 
 
@@ -37,24 +36,7 @@ class CrashDialog(QDialog):
         sorry_label = QLabel("TiLiA has crashed with the following error:")
         sorry_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-        exc_info_text_edit = QLabel(
-            f"<pre style='white-space: pre-wrap;'>{self.exception_info}</pre>"
-        )
-        exc_info_text_edit.setTextInteractionFlags(
-            Qt.TextInteractionFlag.TextSelectableByMouse
-        )
-        exc_info_text_edit.setWordWrap(True)
-        exc_info_text_edit.setContentsMargins(5, 5, 5, 5)
-
-        exc_info_scroll = QScrollArea()
-        exc_info_scroll.setWidget(exc_info_text_edit)
-        exc_info_scroll.setAutoFillBackground(False)
-        exc_info_scroll.setSizeAdjustPolicy(
-            QScrollArea.SizeAdjustPolicy.AdjustToContents
-        )
-        exc_info_scroll.setWidgetResizable(True)
-        exc_info_scroll.setFrameShadow(QFrame.Shadow.Sunken)
-        exc_info_scroll.setFrameShape(QFrame.Shape.Panel)
+        self.traceback_view = TracebackView(self.exception_info)
 
         unsaved_changes_label = QLabel(
             "Unsaved work will be lost, but TiLiA autosaves your work periodically.\nTo access saved files, restart TiLiA and go to File > Autosaves."
@@ -65,7 +47,7 @@ class CrashDialog(QDialog):
         self.help_button.clicked.connect(self.get_help)
 
         layout.addWidget(sorry_label)
-        layout.addWidget(exc_info_scroll)
+        layout.addWidget(self.traceback_view, stretch=1)
         layout.addWidget(unsaved_changes_label)
         layout.addWidget(self.help_button)
 
