@@ -148,6 +148,11 @@ def beats_from_csv(
             ((reader.line_num, row) for row in reader), params_to_indices, errors
         )
 
+    if not rows:
+        # An empty beat pattern would leave the timeline unable to add beats.
+        errors.append("No beats to import: no row has a valid time.")
+        return False, errors
+
     if any(param in params_to_indices for param in optional_params):
         times = [row.time for row in rows]
         if times != sorted(times):

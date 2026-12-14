@@ -230,3 +230,40 @@ class TestInvalidCells:
         assert success
         assert errors == []
         assert [beat.time for beat in beat_tlui.timeline] == [1, 2]
+
+
+class TestNoValidRows:
+    @pytest.mark.timeout(10)
+    @pytest.mark.parametrize(
+        "data",
+        [
+            "time,measure\nabc,1\n,2",
+            "time,is_first_in_measure\nabc,True",
+            "time\nabc",
+            "time,measure",
+            "time",
+        ],
+        ids=[
+            "invalid-measure",
+            "invalid-first",
+            "invalid-time-only",
+            "header-measure",
+            "header-time-only",
+        ],
+    )
+    def test_import_fails_and_timeline_stays_usable(self, beat_tlui, data):
+        commands.execute("media.seek", 1)
+        commands.execute("timeline.beat.add")
+        pattern_before = beat_tlui.timeline.beat_pattern
+
+        with undoable():
+            success, errors = import_from_csv("beat", "time", data)
+
+        assert not success
+        assert_in_errors("No beats to import", errors)
+        assert beat_tlui.timeline.beat_pattern == pattern_before
+        assert len(beat_tlui) == 1
+
+        commands.execute("media.seek", 2)
+        commands.execute("timeline.beat.add")
+        assert len(beat_tlui) == 2
