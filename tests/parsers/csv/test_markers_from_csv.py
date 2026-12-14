@@ -1,33 +1,9 @@
 import os
 from pathlib import Path
-from typing import Literal
-from unittest.mock import mock_open, patch
 
-from PySide6.QtWidgets import QFileDialog
-
-from tests.utils import undoable
-from tilia.requests import Post, post
-from tilia.ui import commands
+from tests.parsers.csv.common import assert_in_errors
+from tests.utils import import_from_csv, undoable
 from tilia.ui.format import format_media_time
-
-
-def patch_import(by: Literal["time", "measure"], tl, data) -> tuple[str, list[str]]:
-    # Tests are using low-level functions to create beats
-    # so we need to trigger an app state record manually.
-    post(Post.APP_STATE_RECORD, "test state")
-
-    with (
-        patch(
-            "tilia.ui.timelines.collection.import_._get_by_time_or_by_measure_from_user",
-            return_value=(True, by),
-        ),
-        patch.object(QFileDialog, "exec", return_value=True),
-        patch.object(QFileDialog, "selectedFiles", return_value=[Path()]),
-        patch("builtins.open", mock_open(read_data=data)),
-        undoable(),
-    ):
-        success = commands.execute("timelines.import.marker")
-    return success
 
 
 def test_markers_by_measure_from_csv(beat_tlui, marker_tlui):
@@ -43,7 +19,8 @@ def test_markers_by_measure_from_csv(beat_tlui, marker_tlui):
 
     data = "measure,fraction,label,comments\n1,0,first,a\n2,0.5,second,b\n3,1,third,c"
 
-    patch_import("measure", marker_tl, data)
+    with undoable():
+        import_from_csv("marker", "measure", data)
 
     assert marker_tl[0].time == 1
     assert marker_tl[1].time == 2.5
@@ -66,7 +43,8 @@ def test_markers_by_measure_from_csv_multiple_measures_with_number(
 
     data = "measure\n1"
 
-    patch_import("measure", marker_tl, data)
+    with undoable():
+        import_from_csv("marker", "measure", data)
 
     assert marker_tl[0].time == 1
     assert marker_tl[1].time == 2
@@ -78,7 +56,8 @@ def test_markers_by_measure_from_csv_fails_if_no_measure_column(beat_tlui, marke
 
     data = "label,comments\nfirst,a\nsecond,b\nthird,c"
 
-    patch_import("measure", marker_tlui.timeline, data)
+    with undoable():
+        import_from_csv("marker", "measure", data)
 
     assert marker_tlui.is_empty
 
@@ -88,7 +67,8 @@ def test_markers_by_time_from_csv(marker_tlui):
 
     data = "time,label,comments\n1,first,a\n5,second,b\n10,third,c"
     marker_tl = marker_tlui.timeline
-    patch_import("time", marker_tl, data)
+    with undoable():
+        import_from_csv("marker", "time", data)
 
     assert marker_tl[0].time == 1
     assert marker_tl[0].label == "first"
@@ -108,58 +88,61 @@ def test_markers_by_time_from_csv_fails_if_no_time_column(marker_tlui):
 
     data = "label,comments\nfirst,a\nsecond,b\nthird,c"
 
-    patch_import("time", marker_tlui.timeline, data)
+    with undoable():
+        import_from_csv("marker", "time", data)
 
     assert marker_tlui.is_empty
 
 
-def test_markers_by_time_from_csv_outputs_error_if_bad_time_value(
-    marker_tlui, tilia_errors
-):
+def test_markers_by_time_from_csv_outputs_error_if_bad_time_value(marker_tlui):
     data = "time\nnonsense"
 
-    success = patch_import("time", marker_tlui.timeline, data)
+    with undoable():
+        success, errors = import_from_csv("marker", "time", data)
 
     assert success
-    tilia_errors.assert_in_error_message("nonsense")
+    assert_in_errors("nonsense", errors)
 
 
 def test_markers_by_time_from_csv_outputs_error_if_time_out_of_bound(
-    marker_tlui, tilia_state, tilia_errors
+    marker_tlui, tilia_state
 ):
     tilia_state.duration = 100
     data = "time\n999"
 
-    success = patch_import("time", marker_tlui.timeline, data)
+    with undoable():
+        success, errors = import_from_csv("marker", "time", data)
 
     assert success
-    tilia_errors.assert_in_error_message(format_media_time(999))
+    assert_in_errors(format_media_time(999), errors)
 
 
 def test_markers_by_time_from_csv_error_shows_a_negative_time_with_a_minus_sign(
-    marker_tlui, tilia_errors
+    marker_tlui,
 ):
     data = "time\n-0.5"
 
-    success = patch_import("time", marker_tlui.timeline, data)
+    with undoable():
+        success, errors = import_from_csv("marker", "time", data)
 
     assert success
     assert len(marker_tlui) == 0
-    tilia_errors.assert_in_error_message("Time can't be negative. Got '-00:00.5'")
+    assert_in_errors("Time can't be negative. Got '-00:00.5'", errors)
 
 
 def test_markers_by_measure_from_csv_outputs_error_if_bad_measure_value(
-    marker_tlui, beat_tlui, tilia_errors
+    marker_tlui, beat_tlui
 ):
     data = "measure\nnonsense"
-    success = patch_import("measure", marker_tlui.timeline, data)
+    with undoable():
+        success, errors = import_from_csv("marker", "measure", data)
 
     assert success
-    tilia_errors.assert_in_error_message("nonsense")
+    assert_in_errors("nonsense", errors)
 
 
 def test_markers_by_measure_from_csv_outputs_error_if_bad_fraction_value(
-    marker_tlui, beat_tlui, tilia_errors
+    marker_tlui, beat_tlui
 ):
     beat_tl = beat_tlui.timeline
     marker_tl = marker_tlui.timeline
@@ -168,24 +151,26 @@ def test_markers_by_measure_from_csv_outputs_error_if_bad_fraction_value(
     beat_tlui.create_beat(time=2)
 
     data = "measure,fraction\n1,nonsense"
-    success = patch_import("measure", marker_tl, data)
+    with undoable():
+        success, errors = import_from_csv("marker", "measure", data)
 
     assert success
-    tilia_errors.assert_in_error_message("nonsense")
+    assert_in_errors("nonsense", errors)
 
     assert marker_tl[0].time == 1
 
 
 def test_component_creation_fail_reason_gets_into_errors(
-    marker_tl, beat_tlui, tilia_state, tilia_errors
+    marker_tl, beat_tlui, tilia_state
 ):
 
     tilia_state.duration = 100
     data = "time\n101"
 
-    patch_import("time", marker_tl, data)
+    with undoable():
+        _, errors = import_from_csv("marker", "time", data)
 
-    tilia_errors.assert_in_error_message(format_media_time(101))
+    assert_in_errors(format_media_time(101), errors)
 
 
 def test_markers_by_measure_from_csv_at_the_end_of_the_last_measure(
@@ -198,6 +183,7 @@ def test_markers_by_measure_from_csv_at_the_end_of_the_last_measure(
         beat_tlui.create_beat(time=t)
     beat_tl.recalculate_measures()
 
-    patch_import("measure", marker_tlui.timeline, "measure,fraction\n2,0.75\n2,1")
+    with undoable():
+        import_from_csv("marker", "measure", "measure,fraction\n2,0.75\n2,1")
 
     assert [m.time for m in marker_tlui.timeline] == [4]
