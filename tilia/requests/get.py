@@ -15,6 +15,7 @@ class Get(Enum):
     FROM_USER_BEAT_PATTERN = auto()
     FROM_USER_BEAT_TIMELINE_FILL_METHOD = auto()
     FROM_USER_COLOR = auto()
+    FROM_USER_DIRECTORY = auto()
     FROM_USER_EXPORT_PATH = auto()
     FROM_USER_FILE_PATH = auto()
     FROM_USER_FLOAT = auto()

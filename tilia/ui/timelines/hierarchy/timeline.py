@@ -497,11 +497,19 @@ class HierarchyTimelineUI(TimelineUI):
 
     @with_elements
     def on_export_audio(self, elements: list[HierarchyUI]) -> bool:
-        for elm in elements:
+        if len(elements) == 1:
             commands.execute(
                 "media.export_audio",
-                segment_name=elm.full_name,
-                start_time=elm.get_data("start"),
-                end_time=elm.get_data("end"),
+                segment_name=elements[0].full_name,
+                start_time=elements[0].get_data("start"),
+                end_time=elements[0].get_data("end"),
+            )
+        else:
+            commands.execute(
+                "media.export_audio.many",
+                segments=[
+                    (elm.full_name, elm.get_data("start"), elm.get_data("end"))
+                    for elm in sorted(elements, key=lambda e: e.tl_component)
+                ],
             )
         return False
