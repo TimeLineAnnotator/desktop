@@ -274,6 +274,68 @@ class TestActions:
         assert len(tlui) == 2
 
 
+class TestAfterScalingMediaLength:
+    # 100 * (123.456 / 100) == 123.45600000000002: scaling leaves the unit
+    # that ended at the old media end a few ulps past the new one.
+    NEW_LENGTH = 123.456
+
+    @pytest.fixture
+    def scaled_units(self, tlui, tilia_state):
+        tilia_state.set_duration(100, scale_timelines="no")
+        commands.execute("timeline.hierarchy.add", start=0, end=30, level=2)
+        commands.execute("timeline.hierarchy.add", start=30, end=70, level=2)
+        commands.execute("timeline.hierarchy.add", start=70, end=100, level=2)
+        tilia_state.set_duration(self.NEW_LENGTH, scale_timelines="yes")
+        # In the app, the media load that changes the length records a state.
+        post(Post.APP_STATE_RECORD, "scale timelines")
+        # Guard: the setup only exercises the bug while scaling overshoots.
+        assert tlui[2].get_data("end") > self.NEW_LENGTH
+
+    def test_merge(self, tlui, scaled_units, tilia_errors):
+        for element in list(tlui):
+            tlui.select_element(element)
+
+        with undoable():
+            commands.execute("timeline.hierarchy.merge")
+
+        tilia_errors.assert_no_error()
+        assert len(tlui) == 1
+        assert tlui[0].get_data("start") == 0
+        assert tlui[0].get_data("end") == pytest.approx(self.NEW_LENGTH)
+
+    def test_split(self, tlui, scaled_units, tilia_errors):
+        with undoable():
+            commands.execute("timeline.hierarchy.split", time=100)
+
+        tilia_errors.assert_no_error()
+        assert len(tlui) == 4
+        assert tlui[3].get_data("start") == 100
+        assert tlui[3].get_data("end") == pytest.approx(self.NEW_LENGTH)
+
+    def test_group(self, tlui, scaled_units, tilia_errors):
+        for element in list(tlui):
+            tlui.select_element(element)
+
+        with undoable():
+            commands.execute("timeline.hierarchy.group")
+
+        tilia_errors.assert_no_error()
+        assert len(tlui) == 4
+        grouping_unit = get_hierarchy(tlui, 0, 3)
+        assert grouping_unit.get_data("end") == pytest.approx(self.NEW_LENGTH)
+
+    def test_create_child(self, tlui, scaled_units, tilia_errors):
+        tlui.select_element(tlui[2])
+
+        with undoable():
+            commands.execute("timeline.hierarchy.create_child")
+
+        tilia_errors.assert_no_error()
+        assert len(tlui) == 4
+        child = next(c for c in tlui.timeline if c.level == 1)
+        assert child.get_data("end") == pytest.approx(self.NEW_LENGTH)
+
+
 class TestAddFrameValidation:
     """Pre-start / post-end add is offered only when a frame fits (issue #495).
 
