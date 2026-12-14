@@ -22,9 +22,13 @@ def export_audio(
     if isinstance(source_path, Path):
         source_path = source_path.resolve()
 
-    array, sample_rate = soundfile.read(source_path)
-    requested_section = array[
-        int(start_time * sample_rate) : int(end_time * sample_rate)
-    ]
+    # Decode only the requested frames, not the whole file: exporting several
+    # segments would otherwise decode the source once per segment.
+    with soundfile.SoundFile(source_path) as source:
+        sample_rate = source.samplerate
+        start = min(int(start_time * sample_rate), source.frames)
+        stop = min(int(end_time * sample_rate), source.frames)
+        source.seek(start)
+        requested_section = source.read(max(stop - start, 0))
 
     soundfile.write(destination_path, requested_section, sample_rate)
