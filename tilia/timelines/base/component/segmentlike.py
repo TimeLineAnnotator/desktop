@@ -9,6 +9,7 @@ from tilia.timelines.base.export import get_export_attributes_extended
 from tilia.timelines.base.media_bounds import is_past_media_end
 from tilia.timelines.base.metric_position import MetricInterval, MetricPosition
 from tilia.timelines.base.timeline import TimelineComponentManager
+from tilia.ui.format import format_media_time
 
 T = TypeVar("T")
 
@@ -96,15 +97,18 @@ class SegmentLikeTimelineComponent(TimelineComponent):
         if is_past_media_end(start):
             return (
                 False,
-                f"Start time '{start}' is bigger than media time '{media_duration}'",
+                f"Start time '{format_media_time(start)}' is bigger than media time '{format_media_time(media_duration)}'",
             )
         elif is_past_media_end(end):
             return (
                 False,
-                f"End time '{end}' is bigger than media time '{media_duration}'",
+                f"End time '{format_media_time(end)}' is bigger than media time '{format_media_time(media_duration)}'",
             )
         elif end <= start:
-            return False, f"End time '{end}' should be bigger than start time '{start}'"
+            return (
+                False,
+                f"End time '{format_media_time(end)}' should be bigger than start time '{format_media_time(start)}'",
+            )
         else:
             return True, ""
 

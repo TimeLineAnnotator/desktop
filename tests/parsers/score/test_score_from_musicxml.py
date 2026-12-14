@@ -1085,7 +1085,9 @@ class TestLastMeasureNeverEndsBeforeItsLastBeat:
         )
 
         assert success
-        assert errors == ["End time '2' should be bigger than start time '2'"]
+        assert errors == [
+            "End time '00:02.0' should be bigger than start time '00:02.0'"
+        ]
         assert _note_times(score_tl) == [(0, 1), (1, 2)]
         assert _bar_line_times(score_tl) == [1, 2, 2]
 
@@ -1106,7 +1108,9 @@ class TestLastMeasureNeverEndsBeforeItsLastBeat:
         )
 
         assert success
-        assert errors == ["End time '3' should be bigger than start time '3'"]
+        assert errors == [
+            "End time '00:03.0' should be bigger than start time '00:03.0'"
+        ]
         assert _note_times(score_tl) == [(0, 1), (1, 2), (2, 3)]
         assert _bar_line_times(score_tl) == [3]
 
@@ -1129,7 +1133,10 @@ class TestLastMeasureNeverEndsBeforeItsLastBeat:
         )
 
         assert success
-        assert errors == ["End time '1.0' should be bigger than start time '1.0'"] * 2
+        assert (
+            errors
+            == ["End time '00:01.0' should be bigger than start time '00:01.0'"] * 2
+        )
         assert _note_times(score_tl) == [(0, 0.5), (0.5, 1)]
 
     def test_a_last_beat_past_the_media_end_reports_what_lies_past_it(
@@ -1152,9 +1159,9 @@ class TestLastMeasureNeverEndsBeforeItsLastBeat:
 
         assert success
         assert errors == [
-            "End time '2' is bigger than media time '1.5'",
+            "End time '00:02.0' is bigger than media time '00:01.5'",
             "Time '00:02.0' is bigger than media time '00:01.5'",
-            "Start time '2' is bigger than media time '1.5'",
+            "Start time '00:02.0' is bigger than media time '00:01.5'",
             "Time '00:02.0' is bigger than media time '00:01.5'",
         ]
         assert _note_times(score_tl) == [(0, 1)]
@@ -1187,7 +1194,9 @@ class TestLastMeasureNeverEndsBeforeItsLastBeat:
         )
 
         assert success
-        assert errors == ["End time '2' should be bigger than start time '2'"]
+        assert errors == [
+            "End time '00:02.0' should be bigger than start time '00:02.0'"
+        ]
         assert _note_times(score_tl) == [(0, 1), (1, 2), (3, 4)]
 
     def test_a_note_that_ends_on_the_last_beat_is_kept(
