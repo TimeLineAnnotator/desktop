@@ -118,19 +118,18 @@ def test_markers_by_time_from_csv_outputs_error_if_time_out_of_bound(
 
 
 def test_markers_by_time_from_csv_error_tells_a_time_just_past_the_end_from_it(
-    marker_tlui, tilia_state, tilia_errors
+    marker_tlui, tilia_state
 ):
     # Both round to '01:40.0'.
     tilia_state.set_duration(100, scale_timelines="no")
     data = "time\n100.04"
 
-    success = patch_import("time", marker_tlui.timeline, data)
+    with undoable():
+        success, errors = import_from_csv("marker", "time", data)
 
     assert success
     assert len(marker_tlui) == 0
-    tilia_errors.assert_in_error_message(
-        "Time '01:40.04' is bigger than media time '01:40.00'"
-    )
+    assert_in_errors("Time '01:40.04' is bigger than media time '01:40.00'", errors)
 
 
 def test_markers_by_time_from_csv_error_shows_a_negative_time_with_a_minus_sign(
