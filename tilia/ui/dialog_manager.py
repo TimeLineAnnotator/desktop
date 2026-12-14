@@ -9,6 +9,7 @@ from tilia.ui.dialogs.basic import (
 )
 from tilia.ui.dialogs.file import (
     ask_add_timeline_without_media,
+    ask_for_directory,
     ask_for_file_to_open,
     ask_for_media_file,
     ask_for_path_to_export,
@@ -35,6 +36,7 @@ class DialogManager:
             (Get.FROM_USER_SAVE_PATH_TILIA, ask_for_path_to_save_tilia_file),
             (Get.FROM_USER_SAVE_PATH, ask_for_path_to_save),
             (Get.FROM_USER_EXPORT_PATH, ask_for_path_to_export),
+            (Get.FROM_USER_DIRECTORY, ask_for_directory),
             (Get.FROM_USER_TILIA_FILE_PATH, ask_for_tilia_file_to_open),
             (Get.FROM_USER_FILE_PATH, ask_for_file_to_open),
             (Get.FROM_USER_STRING, ask_for_string),

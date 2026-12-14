@@ -1,15 +1,24 @@
 from copy import deepcopy
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+import soundfile
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QInputDialog
 
 import tilia.errors
-from tests.mock import patch_yes_or_no_dialog
+from tests.mock import patch_file_dialog, patch_yes_or_no_dialog
 from tests.ui.timelines.interact import click_timeline_ui_element_body, press_key
-from tests.utils import get_command_names, undoable
+from tests.utils import (
+    EXAMPLE_VIDEO_FILENAME,
+    get_command_names,
+    load_local_media,
+    undoable,
+)
+from tilia.filenames import MAX_FILENAME_BYTES
+from tilia.media import exporter
 from tilia.requests import Get, Post, get, post
 from tilia.settings import settings
 from tilia.timelines.hierarchy.components import Hierarchy
@@ -1275,3 +1284,216 @@ class TestClear:
             commands.execute("timeline.clear", tlui)
 
         assert tlui.is_empty
+
+
+class TestExportAudio:
+    @staticmethod
+    def load_media(path: Path):
+        # The (empty) hierarchy timeline exists before the media, so loading
+        # the shorter media asks to scale the timelines (no), then to confirm
+        # cropping them (yes).
+        with patch_yes_or_no_dialog([False, True]):
+            load_local_media(path.resolve())
+
+    @pytest.fixture
+    def audio(self, resources):
+        self.load_media(resources / "example.wav")
+
+    @staticmethod
+    def export_selected(tlui, success: bool, path: Path):
+        with patch_file_dialog(success, [str(path)]) as exec_mock:
+            commands.execute("timeline.hierarchy.export_audio")
+        return exec_mock.call_count
+
+    @staticmethod
+    def expected_name(element: HierarchyUI) -> str:
+        return f"{get(Get.MEDIA_TITLE)}_{element.full_name}"
+
+    @staticmethod
+    def assert_duration(path: Path, duration: float):
+        assert soundfile.info(path).duration == pytest.approx(duration, abs=0.01)
+
+    def test_single_unit_asks_for_file(self, tlui, audio, tmp_path):
+        commands.execute("timeline.hierarchy.add", start=1, end=3, level=1)
+        tlui.select_element(tlui[0])
+
+        dialog_count = self.export_selected(tlui, True, tmp_path / "out.wav")
+
+        assert dialog_count == 1
+        assert [p.name for p in tmp_path.iterdir()] == ["out.wav"]
+        self.assert_duration(tmp_path / "out.wav", 2)
+
+    def test_several_units_ask_for_folder_once(self, tlui, audio, tmp_path):
+        commands.execute("timeline.hierarchy.add", start=0, end=1, level=1, label="A")
+        commands.execute("timeline.hierarchy.add", start=1, end=3, level=1, label="B")
+        commands.execute("timeline.hierarchy.add", start=3, end=6, level=1, label="C")
+        for element in tlui:
+            tlui.select_element(element)
+
+        names = [self.expected_name(element) + ".wav" for element in tlui]
+
+        dialog_count = self.export_selected(tlui, True, tmp_path)
+
+        assert dialog_count == 1
+        assert sorted(p.name for p in tmp_path.iterdir()) == sorted(names)
+        for name, duration in zip(names, [1, 2, 3], strict=True):
+            self.assert_duration(tmp_path / name, duration)
+
+    def test_units_with_same_name_get_numbered(self, tlui, audio, tmp_path):
+        commands.execute("timeline.hierarchy.add", start=0, end=1, level=1)
+        commands.execute("timeline.hierarchy.add", start=1, end=3, level=1)
+        commands.execute("timeline.hierarchy.add", start=3, end=6, level=1)
+        for element in tlui:
+            tlui.select_element(element)
+
+        name = self.expected_name(tlui[0])
+
+        self.export_selected(tlui, True, tmp_path)
+
+        self.assert_duration(tmp_path / f"{name}.wav", 1)
+        self.assert_duration(tmp_path / f"{name} (2).wav", 2)
+        self.assert_duration(tmp_path / f"{name} (3).wav", 3)
+
+    def test_existing_file_in_folder_is_not_overwritten(self, tlui, audio, tmp_path):
+        commands.execute("timeline.hierarchy.add", start=0, end=1, level=1, label="A")
+        commands.execute("timeline.hierarchy.add", start=1, end=3, level=1, label="B")
+        for element in tlui:
+            tlui.select_element(element)
+        existing = tmp_path / f"{self.expected_name(tlui[0])}.wav"
+        existing.write_bytes(b"keep me")
+
+        self.export_selected(tlui, True, tmp_path)
+
+        assert existing.read_bytes() == b"keep me"
+        self.assert_duration(tmp_path / f"{existing.stem} (2).wav", 1)
+
+    def test_unsafe_characters_in_name_are_replaced(self, tlui, audio, tmp_path):
+        commands.execute(
+            "timeline.hierarchy.add", start=0, end=1, level=1, label="A/B: C?"
+        )
+        commands.execute("timeline.hierarchy.add", start=1, end=3, level=1, label="D")
+        for element in tlui:
+            tlui.select_element(element)
+
+        name = self.expected_name(tlui[0]).replace("/", "_").replace(":", "_")
+        name = name.replace("?", "_")
+
+        self.export_selected(tlui, True, tmp_path)
+
+        self.assert_duration(tmp_path / f"{name}.wav", 1)
+
+    def test_cancelling_folder_dialog_exports_nothing(self, tlui, audio, tmp_path):
+        commands.execute("timeline.hierarchy.add", start=0, end=1, level=1)
+        commands.execute("timeline.hierarchy.add", start=1, end=3, level=1)
+        for element in tlui:
+            tlui.select_element(element)
+
+        dialog_count = self.export_selected(tlui, False, tmp_path)
+
+        assert dialog_count == 1
+        assert list(tmp_path.iterdir()) == []
+
+    def test_overlong_names_are_cut_to_fit(self, tlui, audio, tmp_path):
+        # Two labels that differ only past the cut end up with the same name.
+        long_label = "x" * 300
+        commands.execute(
+            "timeline.hierarchy.add", start=0, end=1, level=1, label=long_label + "a"
+        )
+        commands.execute(
+            "timeline.hierarchy.add", start=1, end=3, level=1, label=long_label + "b"
+        )
+        for element in tlui:
+            tlui.select_element(element)
+
+        dialog_count = self.export_selected(tlui, True, tmp_path)
+
+        assert dialog_count == 1
+        paths = sorted(tmp_path.iterdir(), key=lambda p: len(p.name))
+        assert len(paths) == 2
+        assert all(len(p.name.encode("utf-8")) <= MAX_FILENAME_BYTES for p in paths)
+        assert paths[1].name == paths[0].stem + " (2).wav"
+        self.assert_duration(paths[0], 1)
+        self.assert_duration(paths[1], 2)
+
+    def test_failed_unit_does_not_stop_the_others(
+        self, tlui, audio, tilia_errors, tmp_path
+    ):
+        commands.execute("timeline.hierarchy.add", start=0, end=1, level=1, label="A")
+        commands.execute("timeline.hierarchy.add", start=1, end=3, level=1, label="B")
+        commands.execute("timeline.hierarchy.add", start=3, end=6, level=1, label="C")
+        for element in tlui:
+            tlui.select_element(element)
+        names = [self.expected_name(element) for element in tlui]
+        export_audio = exporter.export_audio
+
+        def fail_on_b(**kwargs):
+            if kwargs["destination_path"].stem == names[1]:
+                raise OSError("disk full")
+            export_audio(**kwargs)
+
+        with patch.object(exporter, "export_audio", side_effect=fail_on_b):
+            self.export_selected(tlui, True, tmp_path)
+
+        self.assert_duration(tmp_path / f"{names[0]}.wav", 1)
+        self.assert_duration(tmp_path / f"{names[2]}.wav", 3)
+        assert not (tmp_path / f"{names[1]}.wav").exists()
+        assert len(tilia_errors.errors) == 1
+        tilia_errors.assert_in_error_message(tlui[1].full_name)
+        tilia_errors.assert_in_error_message("disk full")
+        assert tlui[0].full_name not in tilia_errors.errors[0]["message"]
+
+    def test_non_audio_media_shows_error_once(
+        self, tlui, resources, tilia_errors, tmp_path
+    ):
+        self.load_media(resources / EXAMPLE_VIDEO_FILENAME)
+        commands.execute("timeline.hierarchy.add", start=0, end=1, level=1)
+        commands.execute("timeline.hierarchy.add", start=1, end=2, level=1)
+        commands.execute("timeline.hierarchy.add", start=2, end=3, level=1)
+        for element in tlui:
+            tlui.select_element(element)
+
+        dialog_count = self.export_selected(tlui, True, tmp_path)
+
+        assert dialog_count == 0
+        assert len(tilia_errors.errors) == 1
+        tilia_errors.assert_in_error_message("audio")
+        assert list(tmp_path.iterdir()) == []
+
+    def test_no_media_shows_error_once_without_dialog(
+        self, tlui, tilia_errors, tmp_path
+    ):
+        commands.execute("timeline.hierarchy.add", start=0, end=1, level=1)
+        commands.execute("timeline.hierarchy.add", start=1, end=2, level=1)
+        commands.execute("timeline.hierarchy.add", start=2, end=3, level=1)
+        for element in tlui:
+            tlui.select_element(element)
+
+        dialog_count = self.export_selected(tlui, True, tmp_path)
+
+        assert dialog_count == 0
+        assert len(tilia_errors.errors) == 1
+        tilia_errors.assert_in_error_message("No audio file is loaded")
+        assert list(tmp_path.iterdir()) == []
+
+    def test_unreadable_source_shows_error_once_without_dialog(
+        self, tlui, resources, tilia_errors, tmp_path
+    ):
+        source = tmp_path / "source" / "example.wav"
+        source.parent.mkdir()
+        source.write_bytes((resources / "example.wav").read_bytes())
+        self.load_media(source)
+        commands.execute("timeline.hierarchy.add", start=0, end=1, level=1)
+        commands.execute("timeline.hierarchy.add", start=1, end=2, level=1)
+        commands.execute("timeline.hierarchy.add", start=2, end=3, level=1)
+        for element in tlui:
+            tlui.select_element(element)
+        source.write_bytes(b"not audio")
+        export_folder = tmp_path / "export"
+        export_folder.mkdir()
+
+        dialog_count = self.export_selected(tlui, True, export_folder)
+
+        assert dialog_count == 0
+        assert len(tilia_errors.errors) == 1
+        tilia_errors.assert_in_error_message("Could not read")
+        assert list(export_folder.iterdir()) == []

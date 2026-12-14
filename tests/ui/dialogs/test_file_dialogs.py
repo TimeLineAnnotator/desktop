@@ -66,3 +66,11 @@ class TestOpenDialogsRequireExistingFile:
         dialog = build_dialog(OPEN_DIALOG_BUILDERS[name])
 
         assert dialog.fileMode() == QFileDialog.FileMode.ExistingFile
+
+
+class TestDirectoryDialog:
+    def test_lists_only_directories(self, qtui):
+        dialog = build_dialog(lambda: file_dialogs.ask_for_directory("Export"))
+
+        assert dialog.fileMode() == QFileDialog.FileMode.Directory
+        assert dialog.testOption(QFileDialog.Option.ShowDirsOnly)

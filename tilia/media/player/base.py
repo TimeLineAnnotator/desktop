@@ -7,6 +7,13 @@ from pathlib import Path
 from PySide6.QtCore import QTimer
 
 import tilia.errors
+from tilia.filenames import (
+    MAX_FILENAME_BYTES,
+    UNSAFE_FILENAME_CHARACTERS,
+    cut_to_length,
+    utf8_length,
+)
+from tilia.log import logger
 from tilia.media import exporter
 from tilia.requests import (
     Get,
@@ -65,6 +72,7 @@ class Player(ABC):
         commands.register("media.volume.mute", self.on_volume_mute)
         commands.register("media.playback_rate.try", self.on_playback_rate_try)
         commands.register("media.export_audio", self.on_export_audio)
+        commands.register("media.export_audio.many", self.on_export_audio_many)
 
     def _setup_requests(self):
         LISTENS = {
@@ -221,17 +229,32 @@ class Player(ABC):
             MediaTimeChangeReason.SEEK,
         )
 
+    def _can_export_audio(self) -> bool:
+        """Whether the loaded media can be exported from. If not, says why,
+        before the user is asked where to export to."""
+        if not self.media_path:
+            reason = "No audio file is loaded."
+        elif self.MEDIA_TYPE != "audio":
+            reason = "Can only export from audio files."
+        elif source_error := exporter.source_error(self.media_path):
+            reason = f"Could not read {self.media_path}: {source_error}"
+        else:
+            return True
+        tilia.errors.display(tilia.errors.EXPORT_AUDIO_FAILED, reason)
+        return False
+
+    @staticmethod
+    def _get_export_audio_filename(segment_name: str) -> str:
+        return f"{get(Get.MEDIA_TITLE)}_{segment_name}"
+
     def on_export_audio(self, segment_name: str, start_time: float, end_time: float):
-        if self.MEDIA_TYPE != "audio":
-            tilia.errors.display(
-                tilia.errors.EXPORT_AUDIO_FAILED, "Can only export from audio files."
-            )
+        if not self._can_export_audio():
             return
 
         success, path = get(
             Get.FROM_USER_SAVE_PATH,
             title="Export audio",
-            initial_filename=f"{get(Get.MEDIA_TITLE)}_{segment_name}",
+            initial_filename=self._get_export_audio_filename(segment_name),
             filter="WAV file (*.wav)",
         )
 
@@ -244,6 +267,60 @@ class Player(ABC):
             start_time=start_time,
             end_time=end_time,
         )
+
+    # Kept free in a name's byte budget for the " (N)" that tells clashing
+    # names apart and for the extension.
+    EXPORT_AUDIO_SUFFIX_ROOM = utf8_length(" (9999).wav")
+
+    def on_export_audio_many(self, segments: list[tuple[str, float, float]]) -> None:
+        """Exports each (name, start, end) segment to its own WAV file in a
+        folder the user chooses once. Characters a file name can't hold become
+        "_", and a name too long for a file name is cut to fit. Names that
+        would clash, with each other or with a file already in the folder, get
+        a " (2)", " (3)", ... suffix. A segment that fails to export doesn't
+        stop the others; the failed ones are reported together at the end.
+        """
+        if not self._can_export_audio():
+            return
+
+        success, directory = get(Get.FROM_USER_DIRECTORY, title="Export audio")
+        if not success or not directory:
+            return
+
+        directory = Path(directory)
+        used_names: set[str] = set()
+        failed: list[str] = []
+        for segment_name, start_time, end_time in segments:
+            stem = cut_to_length(
+                UNSAFE_FILENAME_CHARACTERS.sub(
+                    "_", self._get_export_audio_filename(segment_name)
+                ),
+                MAX_FILENAME_BYTES - self.EXPORT_AUDIO_SUFFIX_ROOM,
+            )
+            filename = f"{stem}.wav"
+            suffix = 2
+            while filename.lower() in used_names or (directory / filename).exists():
+                filename = f"{stem} ({suffix}).wav"
+                suffix += 1
+            used_names.add(filename.lower())
+
+            try:
+                exporter.export_audio(
+                    source_path=get(Get.MEDIA_PATH),
+                    destination_path=directory / filename,
+                    start_time=start_time,
+                    end_time=end_time,
+                )
+            except Exception as e:
+                logger.error(f"Exporting audio for {segment_name!r} failed: {e!r}")
+                failed.append(f"{segment_name}: {e}")
+
+        if failed:
+            tilia.errors.display(
+                tilia.errors.EXPORT_AUDIO_FAILED,
+                f"Could not export {len(failed)} of {len(segments)} units:\n"
+                + "\n".join(failed),
+            )
 
     def start_play_loop(self):
         self.qtimer.start(self.UPDATE_INTERVAL)
