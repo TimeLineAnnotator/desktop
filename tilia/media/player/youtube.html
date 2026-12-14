@@ -125,14 +125,11 @@
             );
             break;
 
-          // YouTube's player raises this when it is offered no format it can
-          // decode: the Qt WebEngine bundled with PySide6 has VP9, AV1 and Opus
-          // but not H.264 or AAC, and YouTube offers some videos only in those.
-          // Reloading offers the same formats again, so no refresh is offered.
+          // YouTube reports many of its own errors as this one, among them a
+          // video offered in no format TiLiA's player can decode. The backend
+          // reads which one it was from the player and words the message.
           case 5:
-            backend.on_error(
-              "This video cannot be played in TiLiA. This usually means that YouTube offers it only in formats TiLiA's player cannot decode (H.264 video or AAC audio). Try a more recent upload of the same recording on YouTube, which may be offered in formats TiLiA can play, or load a copy of the recording from your computer (File > Load media > Local...).",
-            );
+            backend.on_html5_error();
             break;
 
           case 100:
