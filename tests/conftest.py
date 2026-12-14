@@ -1,9 +1,11 @@
 import copy
 import functools
+import io
+import logging
 import shutil
 import sys
 from pathlib import Path
-from typing import Literal
+from typing import Literal, NamedTuple
 
 import pytest
 from colorama import Fore, Style
@@ -181,6 +183,35 @@ def qapplication(settings_are_throwaway):
 def cli():
     _cli = CLI()
     yield _cli
+    # CLI() switched this off for the process; tests share one process.
+    logging_module.logger.console_shows_displayed_records = True
+
+
+class LogOutput(NamedTuple):
+    console: io.StringIO
+    file: Path
+
+
+@pytest.fixture
+def log_output(tmp_path):
+    """
+    Gives the logger, disabled during tests, its console handler (writing to
+    a StringIO here) and a file handler, and yields both outputs.
+    """
+    logger = logging_module.logger
+    logger.disabled = False
+    logger.setup_console_log()
+    console = io.StringIO()
+    logger.console_handler.setStream(console)
+    path = tmp_path / "tilia.log"
+    file_handler = logging.FileHandler(path, encoding="utf-8")
+    logger.addHandler(file_handler)
+    yield LogOutput(console, path)
+    logger.removeHandler(file_handler)
+    file_handler.close()
+    logger.removeHandler(logger.console_handler)
+    del logger.console_handler
+    logger.disabled = True
 
 
 @pytest.fixture(autouse=True)

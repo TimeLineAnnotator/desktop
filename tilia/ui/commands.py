@@ -166,7 +166,7 @@ def _execute_prod(command_name: str, *args, **kwargs):
     try:
         return _name_to_callback[command_name](*args, **kwargs)
     except Exception:
-        tilia.errors.display(
+        tilia.errors.display_and_log(
             tilia.errors.COMMAND_FAILED, command_name, traceback.format_exc()
         )
         return False

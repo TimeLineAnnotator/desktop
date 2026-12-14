@@ -1,5 +1,6 @@
 from typing import NamedTuple
 
+from tilia.log import DISPLAYED, logger
 from tilia.requests import Post, post
 
 
@@ -156,3 +157,15 @@ GIT_PULL_FAILED = Error("Pull failed", "{}")
 
 def display(error: Error, *args):
     post(Post.DISPLAY_ERROR, error.title, error.message.format(*args))
+
+
+def display_and_log(error: Error, *args) -> None:
+    """
+    Like display(), and also logs the message at ERROR level, so it reaches the
+    log file and the console (unless the UI prints displayed errors there
+    itself, as the CLI does). Use for errors TiLiA recovers from and whose
+    message holds a traceback: the dialog is easy to dismiss, the log is not.
+    """
+    message = error.message.format(*args)
+    logger.error(f"{error.title}: {message}", extra={DISPLAYED: True})
+    post(Post.DISPLAY_ERROR, error.title, message)
