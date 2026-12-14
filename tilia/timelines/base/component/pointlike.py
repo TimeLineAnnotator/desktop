@@ -9,7 +9,7 @@ from tilia.timelines.base.export import get_export_attributes_point_like
 from tilia.timelines.base.media_bounds import is_past_media_end
 from tilia.timelines.base.metric_position import MetricPosition
 from tilia.timelines.base.timeline import TimelineComponentManager
-from tilia.ui.format import format_media_time
+from tilia.ui.format import format_media_time, format_media_times_apart
 
 
 class PointLikeTimelineComponent(TimelineComponent):
@@ -57,9 +57,10 @@ class PointLikeTimelineComponent(TimelineComponent):
     def validate_time_is_inbounds(time: float) -> tuple[bool, str]:
         media_duration = get(Get.MEDIA_DURATION)
         if is_past_media_end(time):
+            time_text, duration_text = format_media_times_apart(time, media_duration)
             return (
                 False,
-                f"Time '{format_media_time(time)}' is bigger than media time '{format_media_time(media_duration)}'",
+                f"Time '{time_text}' is bigger than media time '{duration_text}'",
             )
         elif time < 0:
             return False, f"Time can't be negative. Got '{format_media_time(time)}'"

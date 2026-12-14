@@ -9,7 +9,7 @@ from tilia.timelines.base.export import get_export_attributes_extended
 from tilia.timelines.base.media_bounds import is_past_media_end
 from tilia.timelines.base.metric_position import MetricInterval, MetricPosition
 from tilia.timelines.base.timeline import TimelineComponentManager
-from tilia.ui.format import format_media_time
+from tilia.ui.format import format_media_times_apart
 
 T = TypeVar("T")
 
@@ -95,19 +95,22 @@ class SegmentLikeTimelineComponent(TimelineComponent):
     def validate_times(start: float, end: float) -> tuple[bool, str]:
         media_duration = get(Get.MEDIA_DURATION)
         if is_past_media_end(start):
+            start_text, duration_text = format_media_times_apart(start, media_duration)
             return (
                 False,
-                f"Start time '{format_media_time(start)}' is bigger than media time '{format_media_time(media_duration)}'",
+                f"Start time '{start_text}' is bigger than media time '{duration_text}'",
             )
         elif is_past_media_end(end):
+            end_text, duration_text = format_media_times_apart(end, media_duration)
             return (
                 False,
-                f"End time '{format_media_time(end)}' is bigger than media time '{format_media_time(media_duration)}'",
+                f"End time '{end_text}' is bigger than media time '{duration_text}'",
             )
         elif end <= start:
+            end_text, start_text = format_media_times_apart(end, start)
             return (
                 False,
-                f"End time '{format_media_time(end)}' should be bigger than start time '{format_media_time(start)}'",
+                f"End time '{end_text}' should be bigger than start time '{start_text}'",
             )
         else:
             return True, ""

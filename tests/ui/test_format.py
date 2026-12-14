@@ -1,6 +1,10 @@
 import pytest
 
-from tilia.ui.format import format_media_time, parse_media_time
+from tilia.ui.format import (
+    format_media_time,
+    format_media_times_apart,
+    parse_media_time,
+)
 
 
 class TestFormatMediaTime:
@@ -33,6 +37,26 @@ class TestFormatMediaTime:
 
     def test_negative_zero_has_no_minus_sign(self):
         assert format_media_time(-0.0) == "00:00.0"
+
+
+class TestFormatMediaTimesApart:
+    @pytest.mark.parametrize(
+        "time, other, expected",
+        [
+            pytest.param(2, 2, ("00:02.0", "00:02.0"), id="equal"),
+            pytest.param(102, 100, ("01:42.0", "01:40.0"), id="apart_in_tenths"),
+            pytest.param(100.04, 100, ("01:40.04", "01:40.00"), id="hundredths"),
+            pytest.param(100.004, 100, ("01:40.004", "01:40.000"), id="milliseconds"),
+            pytest.param(
+                100.0004,
+                100,
+                ("01:40.000 (100.0004 s)", "01:40.000 (100 s)"),
+                id="below_milliseconds",
+            ),
+        ],
+    )
+    def test_unequal_times_never_read_as_equal(self, time, other, expected):
+        assert format_media_times_apart(time, other) == expected
 
 
 class TestParseMediaTimeOfATimeBeforeZero:

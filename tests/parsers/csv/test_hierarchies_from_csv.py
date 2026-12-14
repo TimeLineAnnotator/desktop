@@ -215,6 +215,19 @@ def test_component_creation_fail_reason_gets_into_errors(
     assert_in_errors("01:41.0", errors)
 
 
+def test_end_just_past_the_media_end_is_told_apart_from_it(
+    hierarchy_tl, beat_tlui, tilia_state
+):
+    # Both round to '01:40.0'.
+    tilia_state.set_duration(100, scale_timelines="no")
+    data = "start,end,level\n0,100.04,1"
+
+    with patch("builtins.open", mock_open(read_data=data)):
+        success, errors = import_by_time(hierarchy_tl, Path())
+
+    assert errors == ["End time '01:40.04' is bigger than media time '01:40.00'"]
+
+
 def _four_beats_two_to_a_measure(beat_tlui, tilia_state):
     tilia_state.set_duration(4, scale_timelines="no")
     beat_tl = beat_tlui.timeline
