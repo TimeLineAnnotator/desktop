@@ -291,15 +291,25 @@ class QtUI:
 
     def _setup_commands(self):
         window_commands = [
-            ("window.open.metadata", WindowKind.MEDIA_METADATA, "Metadata"),
-            ("window.open.settings", WindowKind.SETTINGS, "Settings"),
-            ("window.open.manage_timelines", WindowKind.MANAGE_TIMELINES, "Manage"),
-            ("window.open.about", WindowKind.ABOUT, "About"),
+            ("window.open.metadata", WindowKind.MEDIA_METADATA, "Metadata", ""),
+            # Ctrl+, is the usual key for an application's settings (Cmd+, on
+            # macOS). QKeySequence.StandardKey.Preferences has no key on Windows.
+            ("window.open.settings", WindowKind.SETTINGS, "&Settings", "Ctrl+,"),
+            (
+                "window.open.manage_timelines",
+                WindowKind.MANAGE_TIMELINES,
+                "Manage",
+                "",
+            ),
+            ("window.open.about", WindowKind.ABOUT, "About", ""),
         ]
 
-        for command, kind, text in window_commands:
+        for command, kind, text, shortcut in window_commands:
             commands.register(
-                command, functools.partial(self.on_window_open, kind), text
+                command,
+                functools.partial(self.on_window_open, kind),
+                text,
+                shortcut=shortcut,
             )
 
         commands.register(
