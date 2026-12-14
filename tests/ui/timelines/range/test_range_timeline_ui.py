@@ -19,6 +19,7 @@ from tests.ui.timelines.range.interact import (
     click_pre_start_handle,
     click_range_ui,
     click_start_handle,
+    get_range_ui_center,
 )
 from tests.utils import (
     assert_timeline_ui_update,
@@ -2339,6 +2340,26 @@ class TestDragHandle:
         click_fn(r)
         drag_mouse_in_timeline_view(time_x_converter.get_x_by_time(target_time), 0)
         assert r.get_data("start") < r.get_data("end")
+
+
+class TestDragDoesNotSelect:
+    @pytest.mark.parametrize(
+        "click_fn",
+        [
+            pytest.param(click_end_handle, id="end-handle"),
+            pytest.param(click_start_handle, id="start-handle"),
+            pytest.param(click_range_ui, id="body"),
+        ],
+    )
+    def test_ranges_passed_over_are_not_selected(self, range_tlui, click_fn):
+        commands.execute("timeline.range.add_range", start=20, end=40)
+        commands.execute("timeline.range.add_range", start=60, end=80)
+        dragged, passed_over = range_tlui[0], range_tlui[1]
+        click_fn(dragged)
+
+        drag_mouse_in_timeline_view(*get_range_ui_center(passed_over))
+
+        assert passed_over not in range_tlui.selected_elements
 
 
 class TestRowDeletionGuard:

@@ -383,6 +383,21 @@ class TestDrag:
             drag_mouse_in_timeline_view(time_x_converter.get_x_by_time(100) + 200, 0)
             assert marker_tlui[0].get_data("time") == 100
 
+    def test_drag_does_not_select_markers_passed_over(
+        self, marker_tlui, tluis, tilia_state
+    ):
+        tilia_state.duration = 100
+        for time in (10, 20):
+            commands.execute("media.seek", time)
+            commands.execute("timeline.marker.add")
+        dragged, passed_over = marker_tlui[0], marker_tlui[1]
+
+        click_marker_ui(dragged)
+        drag_mouse_in_timeline_view(*get_marker_ui_center(passed_over))
+        drag_mouse_in_timeline_view(time_x_converter.get_x_by_time(30), 0)
+
+        assert marker_tlui.selected_elements == [dragged]
+
     def test_delete_mid_drag_does_not_leak_listener(
         self, marker_tlui, tluis, tilia_state
     ):

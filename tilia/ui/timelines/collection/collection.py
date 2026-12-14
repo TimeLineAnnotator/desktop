@@ -510,6 +510,7 @@ class TimelineUIs:
                 Post.TIMELINE_KEY_PRESS_CTRL_DOWN,
                 functools.partial(self.on_ctrl_arrow_press, "down"),
             ),
+            (Post.ELEMENT_DRAG_ARMED, self.on_element_drag_armed),
             (Post.ELEMENT_DRAG_END, lambda: self.set_is_dragging(False)),
             (Post.ELEMENT_DRAG_START, lambda: self.set_is_dragging(True)),
             (Post.SLIDER_DRAG, self.on_slider_drag),
@@ -836,11 +837,19 @@ class TimelineUIs:
         if modifier == Qt.KeyboardModifier.NoModifier:
             self.deselect_all_elements_in_timeline_uis(excluding=timeline_ui)
 
+        if not self.is_dragging and not double:
+            # Before the timeline handles the click: if it starts dragging an
+            # element, on_element_drag_armed() drops the press.
+            self.selection_box_press = (view, x, y)
+
         self._send_to_top_of_select_order(timeline_ui)
         timeline_ui.on_left_click(item, modifier=modifier, double=double, x=x, y=y)
 
-        if not self.is_dragging and not double:
-            self.selection_box_press = (view, x, y)
+    def on_element_drag_armed(self) -> None:
+        # The mouse was pressed on something draggable, e.g. a handle. The
+        # element's drag starts on the first mouse move, after this collection
+        # handled the move, so a selection box would act on that move.
+        self.selection_box_press = None
 
     def _start_selection_box(self, x: int, y: int) -> bool:
         """
