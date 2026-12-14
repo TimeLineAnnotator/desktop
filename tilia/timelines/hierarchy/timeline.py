@@ -334,6 +334,7 @@ class HierarchyTLComponentManager(TimelineComponentManager):
         if not success:
             return success, reason
 
+        state_before = self.serialize_components()
         post(Post.LOOP_IGNORE_COMPONENT, self.timeline.id, unit_to_split.id)
         self.delete_component(unit_to_split)
 
@@ -345,6 +346,7 @@ class HierarchyTLComponentManager(TimelineComponentManager):
         )
 
         if not left_unit:
+            self.restore_state(state_before)
             return False, fail_reason
 
         right_unit, fail_reason = self.timeline.create_component(
@@ -355,6 +357,7 @@ class HierarchyTLComponentManager(TimelineComponentManager):
         )
 
         if not right_unit:
+            self.restore_state(state_before)
             return False, fail_reason
 
         pass_on_attributes()
@@ -448,6 +451,7 @@ class HierarchyTLComponentManager(TimelineComponentManager):
         if len(colors) == 1:
             attr_to_new_value["color"] = colors.pop()
 
+        state_before = self.serialize_components()
         for unit in hierarchies:
             post(Post.LOOP_IGNORE_COMPONENT, self.timeline.id, unit.id)
             self.delete_component(unit)
@@ -461,6 +465,9 @@ class HierarchyTLComponentManager(TimelineComponentManager):
         )
 
         if not merger_unit:
+            # The merged units were deleted to make room for the merger.
+            # Bring them back, with their ids, so a failed merge loses nothing.
+            self.restore_state(state_before)
             return False, fail_reason
 
         post(

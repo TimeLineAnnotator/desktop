@@ -336,6 +336,50 @@ class TestAfterScalingMediaLength:
         assert child.get_data("end") == pytest.approx(self.NEW_LENGTH)
 
 
+class TestFailedMergeSplitKeepUnits:
+    @staticmethod
+    def fail_unit_creation(call_number: int = 1):
+        """Makes only the call_number-th unit creation fail validation."""
+        validate_creation = Hierarchy.validate_creation
+        calls = 0
+
+        def validate(*args, **kwargs):
+            nonlocal calls
+            calls += 1
+            if calls == call_number:
+                return False, "forced failure"
+            return validate_creation(*args, **kwargs)
+
+        return patch.object(Hierarchy, "validate_creation", side_effect=validate)
+
+    def test_failed_merge_keeps_units(self, tlui, tilia_errors):
+        commands.execute("timeline.hierarchy.add", start=0, end=1, level=1, label="a")
+        commands.execute("timeline.hierarchy.add", start=1, end=2, level=1, label="b")
+        tlui.select_element(tlui[0])
+        tlui.select_element(tlui[1])
+        state_before = get(Get.APP_STATE)
+
+        with self.fail_unit_creation():
+            commands.execute("timeline.hierarchy.merge")
+
+        tilia_errors.assert_error()
+        tilia_errors.assert_in_error_message("forced failure")
+        assert get(Get.APP_STATE) == state_before
+        assert len(tlui) == 2
+
+    @pytest.mark.parametrize("failing_half", [1, 2], ids=["left", "right"])
+    def test_failed_split_keeps_unit(self, tlui, tilia_errors, failing_half):
+        commands.execute("timeline.hierarchy.add", start=0, end=2, level=1, label="a")
+        state_before = get(Get.APP_STATE)
+
+        with self.fail_unit_creation(failing_half):
+            commands.execute("timeline.hierarchy.split", time=1)
+
+        tilia_errors.assert_error()
+        assert get(Get.APP_STATE) == state_before
+        assert len(tlui) == 1
+
+
 class TestAddFrameValidation:
     """Pre-start / post-end add is offered only when a frame fits (issue #495).
 
