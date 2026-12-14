@@ -364,7 +364,9 @@ class App:
             self._restore_app_state(state)
         except Exception:
             self.recover_to_state(backup)
-            tilia.errors.display(tilia.errors.UNDO_FAILED, traceback.format_exc())
+            tilia.errors.display_and_log(
+                tilia.errors.UNDO_FAILED, traceback.format_exc()
+            )
 
     def recover_to_state(self, state: dict) -> None:
         """
@@ -566,7 +568,7 @@ class App:
             self.timelines.deserialize_timelines(file.timelines)
             self._ensure_slider_timeline()
         except Exception:
-            tilia.errors.display(
+            tilia.errors.display_and_log(
                 tilia.errors.LOAD_FILE_ERROR, file.file_path, traceback.format_exc()
             )
             return False

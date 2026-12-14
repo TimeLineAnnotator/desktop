@@ -13,6 +13,10 @@ from tilia import dirs
 from tilia.constants import APP_NAME, VERSION
 from tilia.settings import settings
 
+# Set on a record (with extra={DISPLAYED: True}) whose message the UI also
+# shows the user, e.g. in an error dialog.
+DISPLAYED = "displayed"
+
 
 class TiliaLogger(logging.Logger):
     """
@@ -25,7 +29,7 @@ class TiliaLogger(logging.Logger):
     DEBUG       |file dumps, autosave file name
     INFO        |tilia.posts
     WARNING     |tilia.errors
-    ERROR       |Qt log messages
+    ERROR       |Qt log messages, errors TiLiA recovers from (tracebacks)
     CRITICAL    |Crash messages
     """
 
@@ -40,6 +44,9 @@ class TiliaLogger(logging.Logger):
         self.setLevel(logging.DEBUG)
         self.log_file_name = ""
         self._dump_count = count()
+        # A UI that prints displayed errors to the console itself (the CLI)
+        # sets this to False, so the console doesn't get them twice.
+        self.console_shows_displayed_records = True
 
     def setup(self):
         match env := os.environ.get("ENVIRONMENT", "dev"):
@@ -59,7 +66,13 @@ class TiliaLogger(logging.Logger):
         self.console_handler = logging.StreamHandler()
         self.console_handler.setFormatter(console_formatter)
         self.console_handler.setLevel(self._get_console_level())
+        self.console_handler.addFilter(self._filter_console_record)
         self.addHandler(self.console_handler)
+
+    def _filter_console_record(self, record: logging.LogRecord) -> bool:
+        return self.console_shows_displayed_records or not getattr(
+            record, DISPLAYED, False
+        )
 
     def setup_sentry(self, env: str):
         sentry_sdk.init(

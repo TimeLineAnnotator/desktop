@@ -7,6 +7,7 @@ import traceback
 from colorama import Fore
 
 import tilia.constants
+from tilia.log import logger
 from tilia.media.player.qtplayer import QtPlayer
 from tilia.requests import Get, serve
 from tilia.requests.post import Post, listen, post
@@ -43,6 +44,9 @@ class CLI:
         listen(
             self, Post.DISPLAY_ERROR, self.on_request_to_display_error
         )  # ignores error title
+        # on_request_to_display_error already prints displayed errors to the
+        # console; the logger only needs to write them to the log file.
+        logger.console_shows_displayed_records = False
 
         SERVES = {
             (Get.PLAYER_CLASS, self.get_player_class),

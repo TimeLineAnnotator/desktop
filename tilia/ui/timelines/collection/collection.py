@@ -339,7 +339,7 @@ class TimelineUIs:
                     callback = getattr(type(tlui), method_name)
                 result.append(callback(tlui, *args, **kwargs))
         except Exception:
-            tilia.errors.display(
+            tilia.errors.display_and_log(
                 tilia.errors.COMMAND_FAILED,
                 f"Timeline command callback '{callback.__name__ if hasattr(callback, '__name__') else callback}'",
                 traceback.format_exc(),
