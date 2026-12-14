@@ -104,9 +104,7 @@ class SliderTimelineUI(TimelineUI):
 
     def on_settings_updated(self, updated_settings):
         if "slider_timeline" in updated_settings:
-            get(Get.TIMELINE_COLLECTION).set_timeline_data(
-                self.id, "height", self.timeline.default_height
-            )
+            self.reset_height_if_default_changed()
             self.update_ui()
 
     def set_trough_position(self) -> None:

@@ -20,6 +20,7 @@ from tilia.ui.timelines.drag import DragManager
 from tilia.ui.timelines.harmony.constants import QUALITY_TO_ABBREVIATION, Accidental
 from tilia.ui.timelines.harmony.context_menu import HarmonyContextMenu
 from tilia.ui.timelines.harmony.utils import format_added_tone, to_roman_numeral
+from tilia.ui.timelines.labels import get_label_font_size
 
 from . import harmony_attrs
 
@@ -306,7 +307,16 @@ class HarmonyBody(QGraphicsTextItem):
 
     @staticmethod
     def get_font(font_type):
-        return QFont("MusAnalysis" if font_type == "analytic" else "Arial", 10)
+        return QFont(
+            "MusAnalysis" if font_type == "analytic" else "Arial",
+            get_label_font_size("harmony_timeline"),
+        )
+
+    def update_font_size(self) -> None:
+        # Only the size: the family is the label's own, and bold marks selection.
+        font = self.font()
+        font.setPointSize(get_label_font_size("harmony_timeline"))
+        self.setFont(font)
 
     def get_point(self, x: float, y: float):
         return QPointF(

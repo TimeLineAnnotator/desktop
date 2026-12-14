@@ -12,6 +12,7 @@ from tilia.ui.timelines.drag import DragManager
 from tilia.ui.timelines.harmony.constants import Accidental
 from tilia.ui.timelines.harmony.context_menu import ModeContextMenu
 from tilia.ui.timelines.harmony.elements import mode_attrs
+from tilia.ui.timelines.labels import get_label_font_size
 
 
 class ModeUI(TimelineUIElement):
@@ -153,9 +154,15 @@ class ModeBody(QGraphicsTextItem):
         self.set_position(x, y)
 
     def _setup_font(self):
-        font = QFont("MusAnalysis", 10)
+        font = QFont("MusAnalysis", get_label_font_size("harmony_timeline"))
         self.setFont(font)
         self.setDefaultTextColor(QColor("black"))
+
+    def update_font_size(self) -> None:
+        # Only the size: bold marks selection.
+        font = self.font()
+        font.setPointSize(get_label_font_size("harmony_timeline"))
+        self.setFont(font)
 
     def get_point(self, x: float, y: float):
         return QPointF(x - self.boundingRect().width() / 2, y)
@@ -170,7 +177,8 @@ class ModeBody(QGraphicsTextItem):
             mode_name = value[idx + 1 :]
             self.setHtml(
                 f"<span>{tonic}&nbsp;</span>"
-                f'<span style="font-family: Arial; font-size: 10pt;">{mode_name}</span>'
+                '<span style="font-family: Arial; font-size: '
+                f'{get_label_font_size("harmony_timeline")}pt;">{mode_name}</span>'
             )
         else:
             self.setPlainText(value)

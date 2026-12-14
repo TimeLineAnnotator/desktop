@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QInputDialog
 import tilia.errors
 from tests.mock import patch_yes_or_no_dialog
 from tests.ui.timelines.interact import click_timeline_ui_element_body, press_key
-from tests.utils import get_command_names, undoable
+from tests.utils import get_command_names, save_and_reopen, undoable
 from tilia.requests import Get, Post, get, post
 from tilia.settings import settings
 from tilia.timelines.hierarchy.components import Hierarchy
@@ -1275,3 +1275,70 @@ class TestClear:
             commands.execute("timeline.clear", tlui)
 
         assert tlui.is_empty
+
+
+class TestLevelsScaleWithLabelSize:
+    @staticmethod
+    def set_size(size):
+        settings.set("hierarchy_timeline", "label_font_size", size)
+        post(Post.SETTINGS_UPDATED, ["hierarchy_timeline"])
+
+    @staticmethod
+    def add_two_levels():
+        commands.execute("timeline.hierarchy.add", start=0, end=10, level=1)
+        commands.execute("timeline.hierarchy.add", start=0, end=10, level=2)
+
+    @staticmethod
+    def body_heights(tlui):
+        return sorted(element.body.rect().height() for element in tlui)
+
+    def test_default_size_keeps_level_heights(self, hierarchy_tlui):
+        self.add_two_levels()
+
+        self.set_size(10)
+
+        assert self.body_heights(hierarchy_tlui) == [25, 50]
+
+    def test_levels_scale_with_label_size(self, hierarchy_tlui):
+        self.add_two_levels()
+
+        self.set_size(16)
+
+        assert self.body_heights(hierarchy_tlui) == [40, 80]
+
+    def test_timeline_height_scales_with_label_size(self, hierarchy_tlui):
+        self.set_size(16)
+
+        assert hierarchy_tlui.get_data("height") == 192
+
+    def test_set_height_scales_with_label_size(self, hierarchy_tlui):
+        commands.execute("timeline.set_height", hierarchy_tlui, 300)
+
+        self.set_size(16)
+        assert hierarchy_tlui.get_data("height") == 480
+
+        self.set_size(10)
+        assert hierarchy_tlui.get_data("height") == 300
+
+    def test_new_timeline_starts_at_scaled_height(self, tluis):
+        settings.set("hierarchy_timeline", "label_font_size", 16)
+
+        commands.execute("timelines.add.hierarchy", name="")
+
+        assert tluis[0].get_data("height") == 192
+
+    def test_default_height_change_scales_new_default(self, hierarchy_tlui):
+        self.set_size(16)
+
+        settings.set("hierarchy_timeline", "default_height", 150)
+        post(Post.SETTINGS_UPDATED, ["hierarchy_timeline"])
+
+        assert hierarchy_tlui.get_data("height") == 240
+
+    def test_scaled_height_survives_save_and_reopen(self, tluis, tmp_path):
+        commands.execute("timelines.add.hierarchy", name="")
+        self.set_size(16)
+
+        save_and_reopen(tmp_path)
+
+        assert tluis[0].get_data("height") == 192

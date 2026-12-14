@@ -20,7 +20,7 @@ def audiowave_tlui(tilia, audiowave_tl, tluis):
 @pytest.fixture
 def audiowave_tl(tls):
     tl: AudioWaveTimeline = tls.create_timeline(AudioWaveTimeline)
-    tl.refresh = lambda self: None
+    tl.refresh = lambda: None
 
     tl.clear()
 
