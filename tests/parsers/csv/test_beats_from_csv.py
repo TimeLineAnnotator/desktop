@@ -1,6 +1,8 @@
 from pathlib import Path
 from unittest.mock import mock_open, patch
 
+import pytest
+
 from tests.parsers.csv.common import assert_in_errors
 from tests.utils import import_from_csv, undoable
 from tilia.parsers.csv.beat import beats_from_csv
@@ -149,3 +151,82 @@ def test_with_measure_in_first_column(beat_tlui):
 
     assert beat_tlui.timeline[1].metric_position == MetricPosition(5, 1, 1)
     assert beat_tlui.timeline[2].metric_position == MetricPosition(6, 1, 1)
+
+
+class TestInvalidCells:
+    @pytest.mark.parametrize("time", ["", "abc"])
+    def test_invalid_time_is_reported_and_other_rows_imported(self, beat_tlui, time):
+        with undoable():
+            success, errors = import_from_csv(
+                "beat", "time", f"time,note\n1,a\n{time},b\n2,c"
+            )
+
+        assert success
+        assert errors == [f"row 3 | '{time}' is not a valid time"]
+        assert [beat.time for beat in beat_tlui.timeline] == [1, 2]
+
+    @pytest.mark.parametrize("time", ["", "abc"])
+    def test_invalid_time_with_measure_column(self, beat_tlui, time):
+        beat_tlui.timeline.beat_pattern = [1]
+
+        with undoable():
+            success, errors = import_from_csv(
+                "beat", "time", f"time,measure\n1,1\n{time},5\n2,\n3,7"
+            )
+
+        assert success
+        assert errors == [f"row 3 | '{time}' is not a valid time"]
+        assert [beat.metric_position for beat in beat_tlui.timeline] == [
+            MetricPosition(1, 1, 1),
+            MetricPosition(2, 1, 1),
+            MetricPosition(7, 1, 1),
+        ]
+
+    @pytest.mark.parametrize("time", ["", "abc"])
+    def test_invalid_time_with_is_first_in_measure_column(self, beat_tlui, time):
+        with undoable():
+            success, errors = import_from_csv(
+                "beat",
+                "time",
+                f"time,is_first_in_measure\n1,True\n2,\n{time},True\n3,\n4,True",
+            )
+
+        assert success
+        assert errors == [f"row 4 | '{time}' is not a valid time"]
+        assert beat_tlui.timeline.beats_in_measure == [3, 1]
+
+    def test_invalid_measure_is_reported_and_beat_imported(self, beat_tlui):
+        beat_tlui.timeline.beat_pattern = [1]
+
+        with undoable():
+            success, errors = import_from_csv(
+                "beat", "time", "time,measure\n1,1\n2,abc\n3,"
+            )
+
+        assert success
+        assert errors == ["row 3 | 'abc' is not a valid measure"]
+        assert [beat.metric_position for beat in beat_tlui.timeline] == [
+            MetricPosition(1, 1, 1),
+            MetricPosition(2, 1, 1),
+            MetricPosition(3, 1, 1),
+        ]
+
+    def test_missing_time_cell_is_reported(self, beat_tlui):
+        with undoable():
+            success, errors = import_from_csv(
+                "beat", "time", "measure,time\n1,1\n2\n3,3"
+            )
+
+        assert success
+        assert errors == ["row 3 | '' is not a valid time"]
+        assert [beat.time for beat in beat_tlui.timeline] == [1, 3]
+
+    def test_blank_rows_are_skipped_silently(self, beat_tlui):
+        with undoable():
+            success, errors = import_from_csv(
+                "beat", "time", "time,measure\n1,1\n,\n2,\n,\n"
+            )
+
+        assert success
+        assert errors == []
+        assert [beat.time for beat in beat_tlui.timeline] == [1, 2]
