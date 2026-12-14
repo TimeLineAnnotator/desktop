@@ -16,6 +16,21 @@ def autosaves_dir(tmp_path, monkeypatch):
 
 
 class TestOpenAutosavesFolder:
+    @pytest.mark.parametrize(
+        "platform, opener",
+        [("darwin", "open"), ("linux", "xdg-open")],
+    )
+    def test_posix_passes_path_without_shell(
+        self, tilia, autosaves_dir, monkeypatch, platform, opener
+    ):
+        # With shell=True and a list, POSIX runs only the first element,
+        # so the opener would be called without the path.
+        monkeypatch.setattr(sys, "platform", platform)
+        with patch("subprocess.Popen") as popen:
+            commands.execute("folder.open.autosaves")
+
+        popen.assert_called_once_with([opener, str(autosaves_dir)])
+
     def test_windows_opens_path_with_space(self, tilia, autosaves_dir, monkeypatch):
         # `start` through the shell read a quoted path as the window title.
         monkeypatch.setattr(sys, "platform", "win32")
