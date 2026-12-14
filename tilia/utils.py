@@ -28,10 +28,12 @@ def open_with_os(path: Path) -> None:
         # Not `start` through the shell: it takes a quoted first argument as the
         # window title, so a path with a space opened an empty console instead.
         os.startfile(path.resolve())
+    # No shell=True on POSIX: with a list, the shell runs only its first element,
+    # so the opener would get no path.
     elif sys.platform == "linux":
-        subprocess.Popen(["xdg-open", str(path)])  # shell=True breaks command on linux
+        subprocess.Popen(["xdg-open", str(path)])
     elif sys.platform == "darwin":
-        subprocess.Popen(["open", path.resolve()], shell=True)
+        subprocess.Popen(["open", str(path)])
     else:
         raise OSError(f"Unsupported platform: {sys.platform}")
 
