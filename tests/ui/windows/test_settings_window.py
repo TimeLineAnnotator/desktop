@@ -1,8 +1,13 @@
 import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QKeySequence
 
+from tests.ui.timelines.interact import press_key
 from tilia.requests import Post, post
 from tilia.settings import settings
+from tilia.ui import commands, shortcuts_sheet
 from tilia.ui.enums import ScrollType
+from tilia.ui.shortcuts_sheet import Shortcut
 from tilia.ui.windows import WindowKind
 
 
@@ -34,3 +39,27 @@ def test_auto_scroll_is_chosen_from_its_options(settings_window):
     settings_window.apply_fields()
 
     assert settings.get("general", "auto-scroll") is ScrollType.CONTINUOUS
+
+
+class TestShortcut:
+    def test_settings_action_has_preferences_shortcut(self, qtui):
+        action = commands.get_qaction("window.open.settings")
+        assert action.shortcut() == QKeySequence("Ctrl+,")
+        assert commands.get_shortcuts()["Ctrl+,"] == ["window.open.settings"]
+
+    def test_pressing_shortcut_opens_settings(self, qtui):
+        press_key(",", modifier=Qt.KeyboardModifier.ControlModifier)
+
+        try:
+            assert qtui.is_window_open(WindowKind.SETTINGS)
+        finally:
+            post(Post.WINDOW_CLOSE, WindowKind.SETTINGS)
+
+    def test_shortcut_is_on_the_shortcuts_sheet(self, qtui):
+        global_shortcuts = next(
+            group for group in shortcuts_sheet.collect(qtui) if group.title == "Global"
+        )
+        assert (
+            Shortcut("Ctrl+,", "Settings", "Edit → Settings", "window.open.settings")
+            in global_shortcuts.shortcuts
+        )
