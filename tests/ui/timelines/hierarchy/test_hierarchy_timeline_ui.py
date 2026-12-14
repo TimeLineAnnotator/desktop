@@ -31,6 +31,7 @@ from tilia.requests import Get, Post, get, post
 from tilia.settings import settings
 from tilia.timelines.hierarchy.components import Hierarchy
 from tilia.ui import commands
+from tilia.ui.coords import time_x_converter
 from tilia.ui.timelines.hierarchy import HierarchyUI
 from tilia.ui.timelines.hierarchy.context_menu import HierarchyContextMenu
 
@@ -1635,5 +1636,19 @@ class TestSelectionBox:
 
         x, y = get_hierarchy_item_center(unit)
         drag_mouse_in_timeline_view(x + 1, y)
+
+        assert not tlui.selected_elements
+
+    @pytest.mark.parametrize("handle", ["start_handle", "end_handle"])
+    def test_dragging_child_handle_selects_nothing(self, tlui, tilia_state, handle):
+        add_two_levels(tilia_state.duration)
+        child = tlui.get_element(get_hierarchy(tlui, 0, 2).id)
+        handle_item = getattr(child, handle)
+        click_hierarchy_ui(child, handle_item)
+        _, y = get_hierarchy_item_center(child, handle_item)
+
+        # Down and across, over the level 1 units below.
+        target_x = time_x_converter.get_x_by_time(tilia_state.duration * 0.4)
+        drag_mouse_in_timeline_view(target_x, y + 20)
 
         assert not tlui.selected_elements

@@ -980,3 +980,16 @@ class TestDragBeatLimits:
         with undoable():
             drag_mouse_in_timeline_view(time_x_converter.get_x_by_time(0) - 200, 0)
             assert beat_tlui[0].get_data("time") == 0
+
+
+class TestDragSelection:
+    def test_drag_does_not_select_beats_passed_over(self, beat_tlui, tilia_state):
+        tilia_state.duration = 100
+        for time in (10, 20, 30):
+            commands.execute("timeline.beat.add", time=time)
+
+        click_beat_ui(beat_tlui[0])
+        # Up and across, over the other beats' bodies.
+        drag_mouse_in_timeline_view(time_x_converter.get_x_by_time(40), 1)
+
+        assert beat_tlui.selected_elements == [beat_tlui[0]]
