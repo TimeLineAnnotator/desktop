@@ -5,15 +5,16 @@ import pytest
 import shiboken6
 from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import QWheelEvent
+from PySide6.QtWidgets import QApplication
 
 from tests.constants import EXAMPLE_MEDIA_DURATION, EXAMPLE_MEDIA_PATH
 from tests.mock import Serve, patch_yes_or_no_dialog
 from tests.ui.timelines.interact import (
     click_timeline_ui,
+    click_timeline_ui_view,
     drag_mouse_in_timeline_view,
     press_key,
 )
-from tests.ui.timelines.marker.interact import click_marker_ui
 from tests.utils import save_and_reopen, save_tilia_to_tmp_path, undoable
 from tilia.file.common import are_tilia_data_equal
 from tilia.media.player.base import MediaTimeChangeReason
@@ -781,6 +782,64 @@ class TestClearAllTimelines:
 
 
 class TestSelectionBoxes:
+    @staticmethod
+    def _start_selection_box(marker_tlui):
+        click_timeline_ui(marker_tlui, 50)
+        drag_mouse_in_timeline_view(
+            time_x_converter.get_x_by_time(60),
+            marker_tlui.get_data("height") / 2,
+            release=False,
+        )
+
+    @staticmethod
+    def _press_next_to_marker(marker_ui) -> tuple[float, float]:
+        """Presses on empty space just left of `marker_ui`'s body."""
+        body_rect = marker_ui.body.sceneBoundingRect()
+        center = marker_ui.timeline_ui.view.mapFromScene(body_rect.center())
+        x = center.x() - body_rect.width()
+        y = center.y()
+        view = marker_ui.timeline_ui.view
+        click_timeline_ui_view(view, "left", x, y, view.itemAt(int(x), int(y)))
+        return x, y
+
+    def test_move_shorter_than_drag_distance_does_not_select(
+        self, marker_tlui, tilia_state
+    ):
+        tilia_state.duration = 100
+        commands.execute("media.seek", 50)
+        commands.execute("timeline.marker.add")
+        x, y = self._press_next_to_marker(marker_tlui[0])
+
+        # Reaches into the marker's body, but stays within the drag distance.
+        dx = marker_tlui[0].body.sceneBoundingRect().width() * 3 / 4
+        assert dx + 2 < QApplication.startDragDistance()
+        drag_mouse_in_timeline_view(x + dx, y + 2)
+
+        assert not marker_tlui.selected_elements
+
+    def test_move_past_drag_distance_selects(self, marker_tlui, tilia_state):
+        tilia_state.duration = 100
+        commands.execute("media.seek", 50)
+        commands.execute("timeline.marker.add")
+        x, y = self._press_next_to_marker(marker_tlui[0])
+
+        drag_mouse_in_timeline_view(x + QApplication.startDragDistance() + 5, y + 2)
+
+        assert marker_tlui[0] in marker_tlui.selected_elements
+
+    def test_box_starts_at_press_position(self, marker_tlui, tilia_state):
+        # The box is created once the mouse passed the drag distance, but it
+        # still spans from where the button was pressed.
+        tilia_state.duration = 100
+        commands.execute("media.seek", 50)
+        commands.execute("timeline.marker.add")
+        x, y = self._press_next_to_marker(marker_tlui[0])
+
+        drag_mouse_in_timeline_view(x, y + 1, release=False)
+        drag_mouse_in_timeline_view(x + QApplication.startDragDistance() + 5, y + 2)
+
+        assert marker_tlui[0] in marker_tlui.selected_elements
+
     def test_reopening_file_during_press_does_not_crash(
         self, tluis, marker_tlui, tilia_state, tmp_path
     ):
@@ -789,7 +848,7 @@ class TestSelectionBoxes:
         # release, raised "Internal C++ object (SelectionBoxQt) already deleted".
         tilia_state.duration = 100
         commands.execute("timeline.marker.add")
-        click_marker_ui(marker_tlui[0])
+        self._start_selection_box(marker_tlui)
         assert tluis.selection_boxes
 
         save_and_reopen(tmp_path)
@@ -801,7 +860,7 @@ class TestSelectionBoxes:
     ):
         tilia_state.duration = 100
         commands.execute("timeline.marker.add")
-        click_marker_ui(marker_tlui[0])
+        self._start_selection_box(marker_tlui)
         assert tluis.selection_boxes
 
         with patch_yes_or_no_dialog(True):
@@ -811,6 +870,20 @@ class TestSelectionBoxes:
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
         post(Post.TIMELINE_VIEW_LEFT_BUTTON_RELEASE)
+
+    def test_deleting_timeline_before_box_starts_does_not_crash(
+        self, tluis, marker_tlui, tilia_state
+    ):
+        tilia_state.duration = 100
+        click_timeline_ui(marker_tlui, 50)
+
+        with patch_yes_or_no_dialog(True):
+            commands.execute("timeline.delete", marker_tlui)
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+        drag_mouse_in_timeline_view(time_x_converter.get_x_by_time(60), 0)
+
+        assert not tluis.selection_boxes
 
 
 class TestZoom:

@@ -12,6 +12,7 @@ if TYPE_CHECKING:
 
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtWidgets import (
+    QApplication,
     QGraphicsItem,
     QGraphicsScene,
     QMainWindow,
@@ -144,6 +145,10 @@ class TimelineUIs:
         self.selection_boxes = []
         self.selection_boxes_above = False
         self.selection_boxes_below = True
+        # The view and position of a left click that may start a selection box.
+        # The box is only created once the mouse moves startDragDistance() away
+        # from it, so that a click that jitters doesn't select anything.
+        self.selection_box_press: tuple[TimelineView, int, int] | None = None
 
     def _setup_drag_tracking_vars(self):
         self.is_dragging = False
@@ -835,12 +840,34 @@ class TimelineUIs:
         timeline_ui.on_left_click(item, modifier=modifier, double=double, x=x, y=y)
 
         if not self.is_dragging and not double:
-            sb = SelectionBoxQt()
-            timeline_ui.scene.addItem(sb)
-            sb.setPos(x, y)
-            self.selection_boxes = [sb]
-            self.next_sbx_boundary_below = view.height()
-            self.next_sbx_boundary_above = 0
+            self.selection_box_press = (view, x, y)
+
+    def _start_selection_box(self, x: int, y: int) -> bool:
+        """
+        Starts the selection box at the pending left click, if the mouse has
+        moved far enough from it. Returns whether a selection box was started.
+        """
+        if self.selection_box_press is None:
+            return False
+
+        view, press_x, press_y = self.selection_box_press
+        distance = abs(x - press_x) + abs(y - press_y)  # as QPoint.manhattanLength
+        if distance < QApplication.startDragDistance():
+            return False
+
+        self.selection_box_press = None
+        timeline_ui = self._get_timeline_ui_by_view(view)
+        if timeline_ui is None:
+            # the timeline was deleted since the click
+            return False
+
+        sb = SelectionBoxQt()
+        timeline_ui.scene.addItem(sb)
+        sb.setPos(press_x, press_y)
+        self.selection_boxes = [sb]
+        self.next_sbx_boundary_below = view.height()
+        self.next_sbx_boundary_above = 0
+        return True
 
     def _on_timeline_ui_left_drag(self, x: int, y: int) -> None:
         def create_selection_box_below():
@@ -886,7 +913,10 @@ class TimelineUIs:
             )
             self.selection_boxes.append(new_sb)
 
-        if self.is_dragging or not self.selection_boxes:
+        if self.is_dragging:
+            return
+
+        if not self.selection_boxes and not self._start_selection_box(x, y):
             return
 
         reference_tlui = get(
@@ -930,6 +960,7 @@ class TimelineUIs:
         self.clear_selection_boxes()
 
     def clear_selection_boxes(self):
+        self.selection_box_press = None
         for sb in self.selection_boxes.copy():
             sb.scene().removeItem(sb)
             self.selection_boxes.remove(sb)

@@ -10,7 +10,15 @@ from PySide6.QtWidgets import QInputDialog
 
 import tilia.errors
 from tests.mock import patch_file_dialog, patch_yes_or_no_dialog
-from tests.ui.timelines.interact import click_timeline_ui_element_body, press_key
+from tests.ui.timelines.hierarchy.interact import (
+    click_hierarchy_ui,
+    get_hierarchy_item_center,
+)
+from tests.ui.timelines.interact import (
+    click_timeline_ui_element_body,
+    drag_mouse_in_timeline_view,
+    press_key,
+)
 from tests.utils import (
     EXAMPLE_VIDEO_FILENAME,
     get_command_names,
@@ -1603,3 +1611,29 @@ class TestExportAudio:
         assert len(tilia_errors.errors) == 1
         tilia_errors.assert_in_error_message("Could not read")
         assert list(export_folder.iterdir()) == []
+
+
+def add_two_levels(duration: float) -> None:
+    """Two units on level 1, two on level 2, and one on level 3 above them."""
+    half = duration / 2
+    for level in (1, 2):
+        commands.execute("timeline.hierarchy.add", start=0, end=half, level=level)
+        commands.execute(
+            "timeline.hierarchy.add", start=half, end=duration, level=level
+        )
+    commands.execute("timeline.hierarchy.add", start=0, end=duration, level=3)
+
+
+class TestSelectionBox:
+    def test_jitter_after_ctrl_click_keeps_unit_deselected(self, tlui, tilia_state):
+        add_two_levels(tilia_state.duration)
+        unit = tlui.get_element(get_hierarchy(tlui, tilia_state.duration / 2, 1).id)
+        click_hierarchy_ui(unit)
+        post(Post.TIMELINE_VIEW_LEFT_BUTTON_RELEASE)
+        click_hierarchy_ui(unit, modifier="ctrl")
+        assert not tlui.selected_elements
+
+        x, y = get_hierarchy_item_center(unit)
+        drag_mouse_in_timeline_view(x + 1, y)
+
+        assert not tlui.selected_elements
