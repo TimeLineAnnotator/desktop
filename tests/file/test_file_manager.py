@@ -19,6 +19,7 @@ from tilia.file.file_manager import FileManager
 from tilia.file.media_metadata import MediaMetadata
 from tilia.file.tilia_file import TiliaFile
 from tilia.requests import Get, Post, get, post
+from tilia.timelines.marker.timeline import MarkerTimeline
 from tilia.ui import commands
 
 
@@ -292,3 +293,75 @@ class TestHashesAreNotSaved:
         commands.execute("timeline.marker.add")
 
         assert get(Get.IS_FILE_MODIFIED)
+
+
+PLUGIN_DATA = {"some_plugin": {"setting": 1}}
+
+
+def save_with_extra_top_level_keys(tmp_path, **keys) -> str:
+    """Saves the current state and adds `keys` to the file's top level.
+
+    The current version never writes keys it doesn't know, so they have to be
+    added by hand to stand in for a file from a newer version or another tool.
+    """
+    file_path = save_tilia_to_tmp_path(tmp_path)
+    with open(file_path, encoding="utf-8") as f:
+        data = json.load(f)
+    data.update(keys)
+    with open(file_path, "w", encoding="utf-8") as f:
+        json.dump(data, f)
+    return file_path
+
+
+class TestUnknownTopLevelKeys:
+    def test_file_opens(self, tilia, tls, marker_tlui, tmp_path):
+        commands.execute("timeline.marker.add")
+        file_path = save_with_extra_top_level_keys(tmp_path, _plugin_data=PLUGIN_DATA)
+        post(Post.APP_CLEAR)
+
+        commands.execute("file.open", path=file_path)
+
+        assert len(tls.get_timelines_by_type(MarkerTimeline)[0]) == 1
+
+    def test_user_is_warned_once_naming_the_keys(
+        self, tilia, marker_tlui, tmp_path, tilia_errors
+    ):
+        file_path = save_with_extra_top_level_keys(
+            tmp_path, _plugin_data=PLUGIN_DATA, other_key=2
+        )
+        post(Post.APP_CLEAR)
+
+        commands.execute("file.open", path=file_path)
+
+        assert len(tilia_errors.errors) == 1
+        tilia_errors.assert_in_error_message("'_plugin_data'")
+        tilia_errors.assert_in_error_message("'other_key'")
+
+    def test_no_warning_without_unknown_keys(
+        self, tilia, marker_tlui, tmp_path, tilia_errors
+    ):
+        file_path = save_tilia_to_tmp_path(tmp_path)
+        post(Post.APP_CLEAR)
+
+        commands.execute("file.open", path=file_path)
+
+        tilia_errors.assert_no_error()
+
+    def test_file_is_not_modified_after_opening(self, tilia, marker_tlui, tmp_path):
+        file_path = save_with_extra_top_level_keys(tmp_path, _plugin_data=PLUGIN_DATA)
+        post(Post.APP_CLEAR)
+
+        commands.execute("file.open", path=file_path)
+
+        assert not get(Get.IS_FILE_MODIFIED)
+
+    def test_runtime_only_field_name_on_disk_is_treated_as_unknown(
+        self, tilia, marker_tlui, tmp_path, tilia_errors
+    ):
+        file_path = save_with_extra_top_level_keys(tmp_path, unknown_timelines={"x": 1})
+        post(Post.APP_CLEAR)
+
+        commands.execute("file.open", path=file_path)
+
+        tilia_errors.assert_in_error_message("'unknown_timelines'")
+        assert tilia.file_manager.file.unknown_timelines == {}

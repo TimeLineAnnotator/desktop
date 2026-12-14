@@ -111,6 +111,11 @@ OPEN_FILE_NOT_FOUND = Error("File not found", "File '{}' not found.")
 OPEN_FILE_INVALID_TLA = Error(
     "Invalid file type", "File '{}' is not a valid .tla file. {}"
 )
+OPEN_FILE_UNKNOWN_FIELDS = Error(
+    "Unrecognized file data",
+    "File '{}' contains data this version of TiLiA doesn't use: {}.\n"
+    "TiLiA will ignore it, and it will not be kept if the file is saved.",
+)
 LOAD_FILE_ERROR = Error("Load file error", "File '{}' could not be loaded. \n{}")
 UNDO_FAILED = Error(
     "Undo failed",

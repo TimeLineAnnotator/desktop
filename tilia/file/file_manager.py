@@ -21,7 +21,12 @@ from tilia.file.migration import (
     is_from_newer_version,
     migrate,
 )
-from tilia.file.tilia_file import TiliaFile, validate_tla_data
+from tilia.file.tilia_file import (
+    TiliaFile,
+    split_unknown_fields,
+    validate_tla_data,
+)
+from tilia.log import logger
 from tilia.requests import Get, Post, get, listen, post, serve
 from tilia.settings import settings
 from tilia.timelines.hash_timelines import hash_function
@@ -73,6 +78,12 @@ def _compact_ordinals(timelines: dict) -> None:
         timeline["ordinal"] = new_ordinal
 
 
+def _warn_unknown_fields(file_path: str | Path, unknown_fields: dict) -> None:
+    names = ", ".join(f"'{name}'" for name in unknown_fields)
+    logger.warning(f"Ignoring unknown top-level keys in '{file_path}': {names}")
+    tilia.errors.display(tilia.errors.OPEN_FILE_UNKNOWN_FIELDS, file_path, names)
+
+
 def open_tla(file_path: str | Path) -> tuple[bool, TiliaFile | None, Path | None]:
     try:
         with open(file_path, "r", encoding="utf-8") as f:
@@ -121,6 +132,10 @@ def open_tla(file_path: str | Path) -> tuple[bool, TiliaFile | None, Path | None
             deleted_timelines = popped
         else:
             ignored_timelines = popped
+
+    data, unknown_fields = split_unknown_fields(data)
+    if unknown_fields:
+        _warn_unknown_fields(file_path, unknown_fields)
 
     old_path = Path(data["file_path"])
 
