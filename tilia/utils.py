@@ -25,7 +25,9 @@ def open_with_os(path: Path) -> None:
         raise FileNotFoundError(f"File not found: {path}")
 
     if sys.platform == "win32":
-        subprocess.Popen(["start", path.resolve()], shell=True)
+        # Not `start` through the shell: it takes a quoted first argument as the
+        # window title, so a path with a space opened an empty console instead.
+        os.startfile(path.resolve())
     elif sys.platform == "linux":
         subprocess.Popen(["xdg-open", str(path)])  # shell=True breaks command on linux
     elif sys.platform == "darwin":
