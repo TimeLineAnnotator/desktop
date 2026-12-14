@@ -5,6 +5,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QFormLayout,
+    QHBoxLayout,
     QLabel,
     QLineEdit,
     QPushButton,
@@ -14,7 +15,7 @@ from PySide6.QtWidgets import (
 from tilia.log import logger
 from tilia.requests.get import Get, get
 from tilia.settings import settings
-from tilia.ui.dialogs.error import TracebackView
+from tilia.ui.dialogs.error import CopyButton, TracebackView
 from tilia.utils import open_with_os
 
 
@@ -43,13 +44,18 @@ class CrashDialog(QDialog):
         )
         unsaved_changes_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
+        self.copy_button = CopyButton(self.exception_info)
         self.help_button = QPushButton("Contact Support")
         self.help_button.clicked.connect(self.get_help)
+
+        buttons_layout = QHBoxLayout()
+        buttons_layout.addWidget(self.copy_button)
+        buttons_layout.addWidget(self.help_button, stretch=1)
 
         layout.addWidget(sorry_label)
         layout.addWidget(self.traceback_view, stretch=1)
         layout.addWidget(unsaved_changes_label)
-        layout.addWidget(self.help_button)
+        layout.addLayout(buttons_layout)
 
         layout.setSpacing(5)
 

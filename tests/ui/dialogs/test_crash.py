@@ -1,6 +1,7 @@
 from unittest.mock import patch
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QGuiApplication
 
 from tilia.ui.dialogs.crash import CrashDialog, CrashSupportDialog
 
@@ -26,6 +27,19 @@ class TestCrashDialog:
         assert (
             view.textInteractionFlags() & Qt.TextInteractionFlag.TextSelectableByMouse
         )
+
+    def test_copy_copies_traceback(self):
+        clipboard = QGuiApplication.clipboard()
+        clipboard.clear()
+        crash_dialog = CrashDialog(EXCEPTION_INFO)
+        crash_dialog.show()
+
+        crash_dialog.copy_button.click()
+
+        assert clipboard.text() == EXCEPTION_INFO
+        assert crash_dialog.isVisible()
+        crash_dialog.close()
+        clipboard.clear()
 
     def test_contact_support_opens_dialog(self):
         crash_dialog = CrashDialog("exception message")
