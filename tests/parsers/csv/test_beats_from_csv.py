@@ -2,6 +2,7 @@ from pathlib import Path
 from unittest.mock import mock_open, patch
 
 from tests.parsers.csv.common import assert_in_errors
+from tests.utils import import_from_csv, undoable
 from tilia.parsers.csv.beat import beats_from_csv
 from tilia.settings import settings
 from tilia.timelines.base.metric_position import MetricPosition
@@ -128,3 +129,23 @@ def test_measure_number_on_every_beat_is_forced_once(beat_tlui):
 
     # A measure forced once per beat would need a reset per beat.
     assert not beat_tlui[4].label.isVisible()
+
+
+def test_with_is_first_in_measure_in_first_column(beat_tlui):
+    data = "is_first_in_measure,time\nTrue,0\n,5\nTrue,10\n,15\n,20"
+
+    with undoable():
+        import_from_csv("beat", "time", data)
+
+    assert beat_tlui.timeline.beats_in_measure == [2, 3]
+
+
+def test_with_measure_in_first_column(beat_tlui):
+    beat_tlui.timeline.beat_pattern = [1]
+    data = "measure,time\n1,0\n5,5\n,10"
+
+    with undoable():
+        import_from_csv("beat", "time", data)
+
+    assert beat_tlui.timeline[1].metric_position == MetricPosition(5, 1, 1)
+    assert beat_tlui.timeline[2].metric_position == MetricPosition(6, 1, 1)
