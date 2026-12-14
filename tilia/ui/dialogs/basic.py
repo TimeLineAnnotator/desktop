@@ -3,6 +3,7 @@ from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QColorDialog, QInputDialog, QMessageBox
 
 from tilia.requests import Get, get
+from tilia.ui.dialogs.error import ErrorDialog
 
 
 def ask_for_color(
@@ -103,20 +104,7 @@ def ask_yes_or_no(title: str, prompt: str) -> bool:
     return YesOrNoMessageBox(title, prompt).exec() == QMessageBox.StandardButton.Yes
 
 
-def _truncate_error_message(message: str):
-    if len(lines := message.split("\n")) > 35:
-        message = "\n".join(lines[:35]) + "\n..."
-    return message
-
-
-def display_error(title: str, message: str):
-    message = _truncate_error_message(message)
-    box = QMessageBox(
-        QMessageBox.Icon.Critical,
-        title,
-        message,
-        QMessageBox.StandardButton.Close,
-        get(Get.MAIN_WINDOW),
-    )
-    box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-    box.exec()
+def display_error(title: str, message: str) -> None:
+    dialog = ErrorDialog(title, message, get(Get.MAIN_WINDOW))
+    dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+    dialog.exec()
