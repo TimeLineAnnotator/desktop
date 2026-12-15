@@ -15,6 +15,9 @@
       var playerUpdateLoop;
       const _funcQueue = [];
       var videoParams;
+      // YouTube's player reports an error more than once for one video; it is
+      // shown once per loaded video.
+      var reportedError = null;
 
       new QWebChannel(qt.webChannelTransport, function (channel) {
         backend = channel.objects.backend;
@@ -113,6 +116,8 @@
       }
 
       function onError(event) {
+        if (reportedError === event.data) return;
+        reportedError = event.data;
         switch (event.data) {
           case 2:
             backend.on_error(
@@ -120,10 +125,11 @@
             );
             break;
 
+          // YouTube reports many of its own errors as this one, among them a
+          // video offered in no format TiLiA's player can decode. The backend
+          // reads which one it was from the player and words the message.
           case 5:
-            backend.on_recoverable_error(
-              "The requested content cannot be played in an HTML5 player or another error related to the HTML5 player has occurred.",
-            );
+            backend.on_html5_error();
             break;
 
           case 100:
@@ -149,6 +155,7 @@
       }
 
       function loadVideo(id) {
+        reportedError = null;
         tryPlayerFunctionElseQueue("loadPlaylist", [id]);
       }
 

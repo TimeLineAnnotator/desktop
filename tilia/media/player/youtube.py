@@ -23,6 +23,38 @@ from tilia.ui.windows.view_window import ViewWindow
 
 logger = logging.getLogger(__name__)
 
+# YouTube's player reports many of its own errors as the IFrame API's error 5:
+# missing formats, failed decoding, live streams, protected content and any
+# error it has no code for. The IFrame API does not say which; the player's
+# own code does, read from its frame.
+READ_YOUTUBE_ERROR_CODE = """(() => {
+  try {
+    const stats = document.getElementById("movie_player").getVideoStats();
+    return JSON.parse(stats.debug_error).errorCode;
+  } catch (e) {
+    return null;
+  }
+})()"""
+
+# The player's code for "offered no format I can decode". The Qt WebEngine
+# bundled with PySide6 decodes VP9, AV1 and Opus but not H.264 or AAC, and
+# YouTube offers some videos only as H.264 video or AAC audio. A reload is
+# offered the same formats, so no refresh is offered for it.
+NO_DECODABLE_FORMAT = "html5.missingapi"
+NO_DECODABLE_FORMAT_MESSAGE = (
+    "This video cannot be played in TiLiA: YouTube offers it only in formats"
+    " TiLiA's player cannot decode (H.264 video or AAC audio). Try a more recent"
+    " upload of the same recording on YouTube, which may be offered in formats"
+    " TiLiA can play, or load a copy of the recording from your computer"
+    " (File > Load media > Local...)."
+)
+HTML5_ERROR_MESSAGE = (
+    "The requested content cannot be played in an HTML5 player or another error"
+    " related to the HTML5 player has occurred."
+)
+# If the player's frame doesn't answer, the message is shown without its code.
+READ_ERROR_CODE_TIMEOUT_MS = 2000
+
 
 class PlayerTracker(QObject):
     def __init__(
@@ -35,6 +67,7 @@ class PlayerTracker(QObject):
         display_error,
         get_video_id,
         display_recoverable_error,
+        display_html5_error,
     ):
         super().__init__()
         self.on_duration_available = on_duration_available
@@ -46,6 +79,7 @@ class PlayerTracker(QObject):
         self.display_error = display_error
         self.get_video_id = get_video_id
         self.display_recoverable_error = display_recoverable_error
+        self.display_html5_error = display_html5_error
 
     @Slot("float")
     def on_new_time(self, time):
@@ -86,6 +120,10 @@ class PlayerTracker(QObject):
     @Slot(str)
     def on_recoverable_error(self, message: str) -> None:
         self.display_recoverable_error(message)
+
+    @Slot()
+    def on_html5_error(self) -> None:
+        self.display_html5_error()
 
     @Slot(str)
     def _print(self, message: str) -> None:
@@ -135,6 +173,7 @@ class YouTubePlayer(Player):
             self.display_error,
             lambda: self.video_id,
             self.display_recoverable_error,
+            self.display_html5_error,
         )
         self.channel.registerObject("backend", self.shared_object)
         self.view.page().setWebChannel(self.channel)
@@ -227,6 +266,35 @@ class YouTubePlayer(Player):
             "Would you like to try and refresh the page?",
         ):
             self.view.reload()
+
+    def display_html5_error(self):
+        """Shows YouTube's error 5, worded by the player's own error code."""
+        frames = self.view.page().mainFrame().children()
+        codes = []
+        is_shown = False
+
+        def show(code):
+            nonlocal is_shown
+            if not is_shown:
+                is_shown = True
+                self.on_html5_error_code(code)
+
+        def collect(code):
+            codes.append(code)
+            if code == NO_DECODABLE_FORMAT or len(codes) == len(frames):
+                show(next((c for c in codes if c), None))
+
+        if not frames:
+            return show(None)
+        for frame in frames:
+            frame.runJavaScript(READ_YOUTUBE_ERROR_CODE, collect)
+        QTimer.singleShot(READ_ERROR_CODE_TIMEOUT_MS, self.view, lambda: show(None))
+
+    def on_html5_error_code(self, code: str | None):
+        if code == NO_DECODABLE_FORMAT:
+            self.display_error(NO_DECODABLE_FORMAT_MESSAGE)
+        else:
+            self.display_recoverable_error(HTML5_ERROR_MESSAGE)
 
     @staticmethod
     def get_id_from_url(url):
