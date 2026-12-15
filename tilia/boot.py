@@ -5,7 +5,13 @@ import traceback
 from collections.abc import Callable
 from typing import NoReturn
 
-from PySide6.QtCore import QEvent, QTimer, QtMsgType, qInstallMessageHandler
+from PySide6.QtCore import (
+    QEvent,
+    QLoggingCategory,
+    QTimer,
+    QtMsgType,
+    qInstallMessageHandler,
+)
 from PySide6.QtWidgets import QApplication
 
 import tilia.errors
@@ -52,6 +58,27 @@ QT_LOG_NOISE_PATTERNS = (
     # native window, flooding the log on startup. Purely cosmetic.
     "fromIccProfile: Failed to parse description",
 )
+
+
+# Info-level chatter from Qt's FFmpeg media backend, switched off by default:
+# - "qt.multimedia.ffmpeg.mediadataholder": while its info level is enabled,
+#   Qt has FFmpeg dump the layout of every media file it opens ("Input #0,
+#   mp3, from ...") straight to stderr, bypassing handle_qt_log_message.
+# - "qt.multimedia.ffmpeg": logs the FFmpeg version when the first player is
+#   created.
+# Only the info level is disabled, so warnings and errors still get through.
+# The QT_LOGGING_RULES and QT_LOGGING_CONF environment variables take
+# precedence over these rules, so the output can still be turned back on.
+QT_LOGGING_RULES = "\n".join(
+    [
+        "qt.multimedia.ffmpeg.info=false",
+        "qt.multimedia.ffmpeg.mediadataholder.info=false",
+    ]
+)
+
+
+def set_qt_logging_rules() -> None:
+    QLoggingCategory.setFilterRules(QT_LOGGING_RULES)
 
 
 def handle_qt_log_message(type, context, msg):
@@ -160,8 +187,7 @@ def boot():
     args = setup_parser()
     setup_dirs()
     logger.setup()
-    q_application = TiliaApplication(sys.argv)
-    qInstallMessageHandler(handle_qt_log_message)
+    q_application = setup_qt_application()
     global app, ui
     app = setup_logic()
     ui = setup_ui(q_application, args.user_interface)
@@ -183,6 +209,13 @@ def boot():
     app.setup_file()
 
     ui.launch()
+
+
+def setup_qt_application() -> TiliaApplication:
+    q_application = TiliaApplication(sys.argv)
+    set_qt_logging_rules()
+    qInstallMessageHandler(handle_qt_log_message)
+    return q_application
 
 
 def setup_parser():

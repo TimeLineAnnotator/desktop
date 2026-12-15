@@ -18,7 +18,7 @@ import tilia.settings as settings_module
 import tilia.utils  # noqa: F401
 from tests import SETTINGS_DIR, is_in_settings_dir
 from tilia.app import App
-from tilia.boot import setup_logic
+from tilia.boot import set_qt_logging_rules, setup_logic
 from tilia.media.player.base import MediaTimeChangeReason
 from tilia.requests import (
     Get,
@@ -176,6 +176,7 @@ class TiliaState:
 @pytest.fixture(scope="session", autouse=True)
 def qapplication(settings_are_throwaway):
     q_application = QApplication(sys.argv)
+    set_qt_logging_rules()  # as boot() does
     yield q_application
 
 

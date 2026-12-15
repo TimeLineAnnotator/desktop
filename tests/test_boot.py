@@ -1,4 +1,6 @@
 import argparse
+import os
+import subprocess
 import sys
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -7,6 +9,7 @@ import pytest
 from PySide6.QtCore import QEvent
 from PySide6.QtGui import QFileOpenEvent
 
+from tests.constants import EXAMPLE_MEDIA_PATH
 from tilia.boot import PendingFileOpen, TiliaApplication, get_initial_file, setup_parser
 
 
@@ -175,3 +178,56 @@ class TestTiliaApplicationFileOpenEvent:
 
         assert handled is True
         assert received == ["/tmp/probe.tla"]
+
+
+# Loads media through the CLI's `load-media` command, after the Qt setup that
+# boot() does. FFmpeg writes straight to the process's stderr through a C
+# runtime of its own, which capfd can't reliably capture, so this runs in a
+# process of its own. Importing tests keeps its settings out of the
+# developer's.
+LOAD_MEDIA_SCRIPT = """
+import sys
+
+import tests
+from tilia.boot import setup_logic, setup_qt_application
+from tilia.ui.cli.ui import CLI
+
+setup_qt_application()
+setup_logic(autosaver=False)
+CLI().parse_and_run(f'load-media "{sys.argv[1]}"')
+"""
+
+
+def load_media_in_new_process(env=None):
+    # Without the developer's own logging rules, which would override boot()'s.
+    base_env = {
+        key: value
+        for key, value in os.environ.items()
+        if key not in ("QT_LOGGING_RULES", "QT_LOGGING_CONF")
+    }
+    return subprocess.run(
+        [sys.executable, "-c", LOAD_MEDIA_SCRIPT, EXAMPLE_MEDIA_PATH],
+        capture_output=True,
+        text=True,
+        cwd=Path(__file__).parents[1],
+        env={**base_env, **(env or {})},
+        timeout=60,
+    )
+
+
+@pytest.mark.timeout(60)
+class TestFFmpegOutput:
+    def test_loading_media_does_not_print_stream_info(self):
+        result = load_media_in_new_process()
+
+        assert "Media loaded" in result.stdout
+        assert "Input #0" not in result.stderr
+        assert "FFmpeg version" not in result.stderr
+
+    def test_qt_logging_rules_can_turn_the_output_back_on(self):
+        result = load_media_in_new_process(
+            {"QT_LOGGING_RULES": "qt.multimedia.ffmpeg.mediadataholder.info=true"}
+        )
+
+        assert "Media loaded" in result.stdout
+        assert "Input #0" in result.stderr

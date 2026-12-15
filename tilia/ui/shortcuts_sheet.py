@@ -61,7 +61,7 @@ from PySide6.QtGui import QAction, QFont, QFontMetricsF, QKeySequence
 from PySide6.QtWidgets import QApplication, QMenu, QMenuBar, QToolBar, QToolButton
 
 import tilia.constants
-from tilia.boot import setup_logic
+from tilia.boot import set_qt_logging_rules, setup_logic
 from tilia.requests import stop_listening_to_all
 from tilia.ui import commands
 from tilia.ui.commands import CommandQAction
@@ -655,6 +655,7 @@ def main(argv: list[str] | None = None) -> None:
 
 def _build_qtui() -> QtUI:
     q_application = QApplication.instance() or QApplication(sys.argv[:1])
+    set_qt_logging_rules()
     setup_logic(autosaver=False)
     return QtUI(q_application, TiliaMainWindow())
 
