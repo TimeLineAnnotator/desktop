@@ -1,4 +1,4 @@
-# TiLiA 0.7.7 keyboard shortcuts (2026-12-06)
+# TiLiA 0.7.7 keyboard shortcuts (2026-12-15)
 
 On macOS, Ctrl is ⌘ (Command) and Alt is ⌥ (Option).
 
@@ -18,6 +18,7 @@ On macOS, Ctrl is ⌘ (Command) and Alt is ⌥ (Option).
 | <kbd>Ctrl+X</kbd> | Cut | Edit → Cut |
 | <kbd>Ctrl+V</kbd> | Paste | Edit → Paste |
 | <kbd>Ctrl+Shift+V</kbd> | Paste complete | Edit → Paste complete |
+| <kbd>Ctrl+,</kbd> | Settings | Edit → Settings |
 | <kbd>Ctrl++</kbd> | Zoom In | View → Zoom In |
 | <kbd>Ctrl+-</kbd> | Zoom Out | View → Zoom Out |
 | <kbd>Del</kbd> | Delete | anywhere |

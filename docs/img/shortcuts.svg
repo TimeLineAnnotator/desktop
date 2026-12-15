@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1494" viewBox="0 0 1000 1494">
-<title>TiLiA 0.7.7 keyboard shortcuts (2026-12-06)</title>
+<title>TiLiA 0.7.7 keyboard shortcuts (2026-12-15)</title>
 <rect width="1000" height="1494" fill="#ffffff"/>
 <rect width="1000" height="6" fill="#f1592a"/>
 <g font-family="system-ui, Segoe UI, Helvetica Neue, Helvetica, Arial, sans-serif">
-<text x="32" y="56" font-size="26" font-weight="bold" fill="#1f1f1f">TiLiA 0.7.7 keyboard shortcuts <tspan font-size="18" font-weight="normal" fill="#666666">2026-12-06</tspan></text>
+<text x="32" y="56" font-size="26" font-weight="bold" fill="#1f1f1f">TiLiA 0.7.7 keyboard shortcuts <tspan font-size="18" font-weight="normal" fill="#666666">2026-12-15</tspan></text>
 <text x="32.0" y="86.0" font-size="14" fill="#666666" text-anchor="start">On macOS, Ctrl is ⌘ (Command) and Alt is ⌥ (Option).</text>
 <text x="32.0" y="141.0" font-size="17" font-weight="bold" fill="#1f1f1f" text-anchor="start">Global</text>
 <rect x="32.0" y="150.0" width="454.0" height="2" fill="#f1592a"/>
@@ -56,56 +56,60 @@
 <text x="86.7" y="687.0" font-size="13" font-weight="bold" fill="#1f1f1f" text-anchor="middle">Ctrl+Shift+V</text>
 <text x="153.3" y="687.0" font-size="14" fill="#1f1f1f" text-anchor="start">Paste complete</text>
 <text x="153.3" y="705.0" font-size="12" fill="#666666" text-anchor="start">Edit → Paste complete</text>
-<rect x="77.0" y="716.0" width="64.4" height="24" rx="4" fill="#f4f4f4" stroke="#bdbdbd"/>
-<text x="109.1" y="733.0" font-size="13" font-weight="bold" fill="#1f1f1f" text-anchor="middle">Ctrl++</text>
-<text x="153.3" y="733.0" font-size="14" fill="#1f1f1f" text-anchor="start">Zoom In</text>
-<text x="153.3" y="751.0" font-size="12" fill="#666666" text-anchor="start">View → Zoom In</text>
-<rect x="82.5" y="762.0" width="58.9" height="24" rx="4" fill="#f4f4f4" stroke="#bdbdbd"/>
-<text x="111.9" y="779.0" font-size="13" font-weight="bold" fill="#1f1f1f" text-anchor="middle">Ctrl+-</text>
-<text x="153.3" y="779.0" font-size="14" fill="#1f1f1f" text-anchor="start">Zoom Out</text>
-<text x="153.3" y="797.0" font-size="12" fill="#666666" text-anchor="start">View → Zoom Out</text>
-<rect x="101.3" y="808.0" width="40.0" height="24" rx="4" fill="#f4f4f4" stroke="#bdbdbd"/>
-<text x="121.3" y="825.0" font-size="13" font-weight="bold" fill="#1f1f1f" text-anchor="middle">Del</text>
-<text x="153.3" y="825.0" font-size="14" fill="#1f1f1f" text-anchor="start">Delete</text>
-<text x="153.3" y="843.0" font-size="12" fill="#666666" text-anchor="start">anywhere</text>
-<rect x="75.4" y="854.0" width="65.9" height="24" rx="4" fill="#f4f4f4" stroke="#bdbdbd"/>
-<text x="108.4" y="871.0" font-size="13" font-weight="bold" fill="#1f1f1f" text-anchor="middle">Return</text>
-<text x="153.3" y="871.0" font-size="14" fill="#1f1f1f" text-anchor="start">Inspect</text>
+<rect x="82.9" y="716.0" width="58.4" height="24" rx="4" fill="#f4f4f4" stroke="#bdbdbd"/>
+<text x="112.1" y="733.0" font-size="13" font-weight="bold" fill="#1f1f1f" text-anchor="middle">Ctrl+,</text>
+<text x="153.3" y="733.0" font-size="14" fill="#1f1f1f" text-anchor="start">Settings</text>
+<text x="153.3" y="751.0" font-size="12" fill="#666666" text-anchor="start">Edit → Settings</text>
+<rect x="77.0" y="762.0" width="64.4" height="24" rx="4" fill="#f4f4f4" stroke="#bdbdbd"/>
+<text x="109.1" y="779.0" font-size="13" font-weight="bold" fill="#1f1f1f" text-anchor="middle">Ctrl++</text>
+<text x="153.3" y="779.0" font-size="14" fill="#1f1f1f" text-anchor="start">Zoom In</text>
+<text x="153.3" y="797.0" font-size="12" fill="#666666" text-anchor="start">View → Zoom In</text>
+<rect x="82.5" y="808.0" width="58.9" height="24" rx="4" fill="#f4f4f4" stroke="#bdbdbd"/>
+<text x="111.9" y="825.0" font-size="13" font-weight="bold" fill="#1f1f1f" text-anchor="middle">Ctrl+-</text>
+<text x="153.3" y="825.0" font-size="14" fill="#1f1f1f" text-anchor="start">Zoom Out</text>
+<text x="153.3" y="843.0" font-size="12" fill="#666666" text-anchor="start">View → Zoom Out</text>
+<rect x="101.3" y="854.0" width="40.0" height="24" rx="4" fill="#f4f4f4" stroke="#bdbdbd"/>
+<text x="121.3" y="871.0" font-size="13" font-weight="bold" fill="#1f1f1f" text-anchor="middle">Del</text>
+<text x="153.3" y="871.0" font-size="14" fill="#1f1f1f" text-anchor="start">Delete</text>
 <text x="153.3" y="889.0" font-size="12" fill="#666666" text-anchor="start">anywhere</text>
-<rect x="81.4" y="900.0" width="59.9" height="24" rx="4" fill="#f4f4f4" stroke="#bdbdbd"/>
-<text x="111.4" y="917.0" font-size="13" font-weight="bold" fill="#1f1f1f" text-anchor="middle">Space</text>
-<text x="153.3" y="917.0" font-size="14" fill="#1f1f1f" text-anchor="start">Play / Pause</text>
-<text x="153.3" y="935.0" font-size="12" fill="#666666" text-anchor="start">Player toolbar</text>
-<rect x="96.4" y="946.0" width="44.9" height="24" rx="4" fill="#f4f4f4" stroke="#bdbdbd"/>
-<text x="118.9" y="963.0" font-size="13" font-weight="bold" fill="#1f1f1f" text-anchor="middle">Left</text>
-<text x="153.3" y="963.0" font-size="14" fill="#1f1f1f" text-anchor="start">Select the previous element</text>
-<text x="153.3" y="981.0" font-size="12" fill="#666666" text-anchor="start">in a timeline</text>
-<rect x="86.1" y="992.0" width="55.2" height="24" rx="4" fill="#f4f4f4" stroke="#bdbdbd"/>
-<text x="113.7" y="1009.0" font-size="13" font-weight="bold" fill="#1f1f1f" text-anchor="middle">Right</text>
-<text x="153.3" y="1009.0" font-size="14" fill="#1f1f1f" text-anchor="start">Select the next element</text>
+<rect x="75.4" y="900.0" width="65.9" height="24" rx="4" fill="#f4f4f4" stroke="#bdbdbd"/>
+<text x="108.4" y="917.0" font-size="13" font-weight="bold" fill="#1f1f1f" text-anchor="middle">Return</text>
+<text x="153.3" y="917.0" font-size="14" fill="#1f1f1f" text-anchor="start">Inspect</text>
+<text x="153.3" y="935.0" font-size="12" fill="#666666" text-anchor="start">anywhere</text>
+<rect x="81.4" y="946.0" width="59.9" height="24" rx="4" fill="#f4f4f4" stroke="#bdbdbd"/>
+<text x="111.4" y="963.0" font-size="13" font-weight="bold" fill="#1f1f1f" text-anchor="middle">Space</text>
+<text x="153.3" y="963.0" font-size="14" fill="#1f1f1f" text-anchor="start">Play / Pause</text>
+<text x="153.3" y="981.0" font-size="12" fill="#666666" text-anchor="start">Player toolbar</text>
+<rect x="96.4" y="992.0" width="44.9" height="24" rx="4" fill="#f4f4f4" stroke="#bdbdbd"/>
+<text x="118.9" y="1009.0" font-size="13" font-weight="bold" fill="#1f1f1f" text-anchor="middle">Left</text>
+<text x="153.3" y="1009.0" font-size="14" fill="#1f1f1f" text-anchor="start">Select the previous element</text>
 <text x="153.3" y="1027.0" font-size="12" fill="#666666" text-anchor="start">in a timeline</text>
-<text x="32.0" y="1075.0" font-size="17" font-weight="bold" fill="#1f1f1f" text-anchor="start">Inspector</text>
-<rect x="32.0" y="1084.0" width="454.0" height="2" fill="#f1592a"/>
-<rect x="75.4" y="1098.0" width="65.9" height="24" rx="4" fill="#f4f4f4" stroke="#bdbdbd"/>
-<text x="108.4" y="1115.0" font-size="13" font-weight="bold" fill="#1f1f1f" text-anchor="middle">Return</text>
-<text x="153.3" y="1115.0" font-size="14" fill="#1f1f1f" text-anchor="start">Close the inspector</text>
-<text x="153.3" y="1133.0" font-size="12" fill="#666666" text-anchor="start">in the inspector</text>
-<rect x="101.0" y="1144.0" width="40.3" height="24" rx="4" fill="#f4f4f4" stroke="#bdbdbd"/>
-<text x="121.2" y="1161.0" font-size="13" font-weight="bold" fill="#1f1f1f" text-anchor="middle">Esc</text>
+<rect x="86.1" y="1038.0" width="55.2" height="24" rx="4" fill="#f4f4f4" stroke="#bdbdbd"/>
+<text x="113.7" y="1055.0" font-size="13" font-weight="bold" fill="#1f1f1f" text-anchor="middle">Right</text>
+<text x="153.3" y="1055.0" font-size="14" fill="#1f1f1f" text-anchor="start">Select the next element</text>
+<text x="153.3" y="1073.0" font-size="12" fill="#666666" text-anchor="start">in a timeline</text>
+<text x="32.0" y="1121.0" font-size="17" font-weight="bold" fill="#1f1f1f" text-anchor="start">Inspector</text>
+<rect x="32.0" y="1130.0" width="454.0" height="2" fill="#f1592a"/>
+<rect x="75.4" y="1144.0" width="65.9" height="24" rx="4" fill="#f4f4f4" stroke="#bdbdbd"/>
+<text x="108.4" y="1161.0" font-size="13" font-weight="bold" fill="#1f1f1f" text-anchor="middle">Return</text>
 <text x="153.3" y="1161.0" font-size="14" fill="#1f1f1f" text-anchor="start">Close the inspector</text>
 <text x="153.3" y="1179.0" font-size="12" fill="#666666" text-anchor="start">in the inspector</text>
-<text x="32.0" y="1227.0" font-size="17" font-weight="bold" fill="#1f1f1f" text-anchor="start">Beat timeline</text>
-<rect x="32.0" y="1236.0" width="454.0" height="2" fill="#f1592a"/>
-<rect x="115.4" y="1250.0" width="25.9" height="24" rx="4" fill="#f4f4f4" stroke="#bdbdbd"/>
-<text x="128.4" y="1267.0" font-size="13" font-weight="bold" fill="#1f1f1f" text-anchor="middle">B</text>
-<text x="153.3" y="1267.0" font-size="14" fill="#1f1f1f" text-anchor="start">Add beat at current position</text>
-<text x="153.3" y="1285.0" font-size="12" fill="#666666" text-anchor="start">Beat toolbar</text>
-<text x="32.0" y="1333.0" font-size="17" font-weight="bold" fill="#1f1f1f" text-anchor="start">Harmony timeline</text>
-<rect x="32.0" y="1342.0" width="454.0" height="2" fill="#f1592a"/>
-<rect x="114.5" y="1356.0" width="26.9" height="24" rx="4" fill="#f4f4f4" stroke="#bdbdbd"/>
-<text x="127.9" y="1373.0" font-size="13" font-weight="bold" fill="#1f1f1f" text-anchor="middle">H</text>
-<text x="153.3" y="1373.0" font-size="14" fill="#1f1f1f" text-anchor="start">Add harmony</text>
-<text x="153.3" y="1391.0" font-size="12" fill="#666666" text-anchor="start">Harmony toolbar</text>
+<rect x="101.0" y="1190.0" width="40.3" height="24" rx="4" fill="#f4f4f4" stroke="#bdbdbd"/>
+<text x="121.2" y="1207.0" font-size="13" font-weight="bold" fill="#1f1f1f" text-anchor="middle">Esc</text>
+<text x="153.3" y="1207.0" font-size="14" fill="#1f1f1f" text-anchor="start">Close the inspector</text>
+<text x="153.3" y="1225.0" font-size="12" fill="#666666" text-anchor="start">in the inspector</text>
+<text x="32.0" y="1273.0" font-size="17" font-weight="bold" fill="#1f1f1f" text-anchor="start">Beat timeline</text>
+<rect x="32.0" y="1282.0" width="454.0" height="2" fill="#f1592a"/>
+<rect x="115.4" y="1296.0" width="25.9" height="24" rx="4" fill="#f4f4f4" stroke="#bdbdbd"/>
+<text x="128.4" y="1313.0" font-size="13" font-weight="bold" fill="#1f1f1f" text-anchor="middle">B</text>
+<text x="153.3" y="1313.0" font-size="14" fill="#1f1f1f" text-anchor="start">Add beat at current position</text>
+<text x="153.3" y="1331.0" font-size="12" fill="#666666" text-anchor="start">Beat toolbar</text>
+<text x="32.0" y="1379.0" font-size="17" font-weight="bold" fill="#1f1f1f" text-anchor="start">Harmony timeline</text>
+<rect x="32.0" y="1388.0" width="454.0" height="2" fill="#f1592a"/>
+<rect x="114.5" y="1402.0" width="26.9" height="24" rx="4" fill="#f4f4f4" stroke="#bdbdbd"/>
+<text x="127.9" y="1419.0" font-size="13" font-weight="bold" fill="#1f1f1f" text-anchor="middle">H</text>
+<text x="153.3" y="1419.0" font-size="14" fill="#1f1f1f" text-anchor="start">Add harmony</text>
+<text x="153.3" y="1437.0" font-size="12" fill="#666666" text-anchor="start">Harmony toolbar</text>
 <text x="514.0" y="141.0" font-size="17" font-weight="bold" fill="#1f1f1f" text-anchor="start">Hierarchy timeline</text>
 <rect x="514.0" y="150.0" width="454.0" height="2" fill="#f1592a"/>
 <rect x="600.4" y="164.0" width="25.4" height="24" rx="4" fill="#f4f4f4" stroke="#bdbdbd"/>
