@@ -174,10 +174,9 @@ class BeatTLComponentManager(TimelineComponentManager):
         post(Post.BEAT_TIMELINE_MEASURE_NUMBER_CHANGE_DONE, self.timeline.id, 0)
 
     def clear(self):
-        self.compute_is_first_in_measure = False
-        for component in self._components.copy():
-            self.delete_component(component)
-        self.compute_is_first_in_measure = True
+        with self.suppressing_is_first_in_measure():
+            for component in self._components.copy():
+                self.delete_component(component)
         # As in BeatTimeline.delete_components: the measures of deleted beats go.
         self.timeline.recalculate_measures()
 
@@ -187,17 +186,16 @@ class BeatTLComponentManager(TimelineComponentManager):
         measure_numbers = self.timeline.measure_numbers.copy()
         measures_to_force_display = self.timeline.measures_to_force_display.copy()
 
-        self.compute_is_first_in_measure = False
+        with self.suppressing_is_first_in_measure():
+            # This call will change the attributes above.
+            super().deserialize_components(serialized_components)
 
-        # This call will change the attributes above.
-        super().deserialize_components(serialized_components)
-
-        # But we restore them here.
-        self.timeline.set_data("measure_numbers", measure_numbers)
-        self.timeline.set_data("beats_in_measure", beats_in_measure)
-        self.timeline.set_data("measures_to_force_display", measures_to_force_display)
-
-        self.compute_is_first_in_measure = True
+            # But we restore them here.
+            self.timeline.set_data("measure_numbers", measure_numbers)
+            self.timeline.set_data("beats_in_measure", beats_in_measure)
+            self.timeline.set_data(
+                "measures_to_force_display", measures_to_force_display
+            )
 
         self.timeline.recalculate_measures()
         # Files saved by earlier versions can hold duplicate or out-of-range
@@ -211,9 +209,8 @@ class BeatTLComponentManager(TimelineComponentManager):
 
     def restore_state(self, prev_state: dict):
         self.timeline.clear_cached_metric_positions()
-        self.compute_is_first_in_measure = False
-        super().restore_state(prev_state)
-        self.compute_is_first_in_measure = True
+        with self.suppressing_is_first_in_measure():
+            super().restore_state(prev_state)
         self.timeline.recalculate_measures()
         self.update_is_first_in_measure_of_subsequent_beats(0)
         post(Post.BEAT_TIMELINE_MEASURE_NUMBER_CHANGE_DONE, self.timeline.id, 0)
@@ -888,21 +885,19 @@ class BeatTimeline(Timeline):
     @long_operation("Creating beats...")
     def fill_with_beats(self, method: BeatTimeline.FillMethod, value: int | float):
         duration = get(Get.MEDIA_DURATION)
-        self.component_manager.compute_is_first_in_measure = False
         # only compute at end
+        with self.component_manager.suppressing_is_first_in_measure():
+            if method == BeatTimeline.FillMethod.BY_AMOUNT:
+                total = int(value)
+                for i in range(total):
+                    self.create_component(ComponentKind.BEAT, i * duration / value)
+                    post(Post.LONG_OPERATION, LongOperation.PROGRESS, i + 1, total)
+            elif method == BeatTimeline.FillMethod.BY_INTERVAL:
+                total = math.floor(duration / value)
+                for i in range(total):
+                    self.create_component(ComponentKind.BEAT, i * value)
+                    post(Post.LONG_OPERATION, LongOperation.PROGRESS, i + 1, total)
 
-        if method == BeatTimeline.FillMethod.BY_AMOUNT:
-            total = int(value)
-            for i in range(total):
-                self.create_component(ComponentKind.BEAT, i * duration / value)
-                post(Post.LONG_OPERATION, LongOperation.PROGRESS, i + 1, total)
-        elif method == BeatTimeline.FillMethod.BY_INTERVAL:
-            total = math.floor(duration / value)
-            for i in range(total):
-                self.create_component(ComponentKind.BEAT, i * value)
-                post(Post.LONG_OPERATION, LongOperation.PROGRESS, i + 1, total)
-
-        self.component_manager.compute_is_first_in_measure = True
         self.recalculate_measures()
         self.component_manager.update_is_first_in_measure_of_subsequent_beats(0)
 
