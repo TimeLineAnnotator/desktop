@@ -9,8 +9,9 @@ from typing import Literal, NamedTuple
 
 import pytest
 from colorama import Fore, Style
-from PySide6.QtCore import QCoreApplication, QEvent
-from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import QCoreApplication, QEvent, QPoint, Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QWidget
 
 import tilia.log as logging_module
 import tilia.parsers.score.musicxml as musicxml_module
@@ -171,6 +172,21 @@ class TiliaState:
     @property
     def metadata(self):
         return get(Get.MEDIA_METADATA)
+
+
+@pytest.fixture(autouse=True)
+def release_mouse_buttons(qapplication):
+    """Releases the mouse buttons that the test left pressed.
+
+    QTest remembers pressed buttons for the whole process and reports them as
+    held in later mouse events, whatever the widget. A graphics view keeps
+    sending clicks to the first item clicked while another button is held, so
+    a button left pressed would break clicks in later tests.
+    """
+    yield
+    widget = QWidget()
+    for button in (Qt.MouseButton.LeftButton, Qt.MouseButton.RightButton):
+        QTest.mouseRelease(widget, button, Qt.KeyboardModifier.NoModifier, QPoint(1, 1))
 
 
 @pytest.fixture(scope="session", autouse=True)

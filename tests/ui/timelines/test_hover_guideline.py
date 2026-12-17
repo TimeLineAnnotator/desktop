@@ -25,7 +25,6 @@ from tilia.ui.windows import WindowKind
 
 COMMAND = "view.toggle_hover_guideline"
 LEFT = Qt.MouseButton.LeftButton
-RIGHT = Qt.MouseButton.RightButton
 
 
 @pytest.fixture(autouse=True)
@@ -33,7 +32,7 @@ def guideline_on():
     commands.execute(COMMAND, True)
 
 
-def click(view, x, y, button=LEFT):
+def click(view, x, y, button="left"):
     press_timeline_view(view, x, y, button)
     release_timeline_view(view, x, y, button)
 
@@ -241,7 +240,7 @@ class TestClicksUnderLine:
         unit, x, y = unit
 
         with patch.object(HierarchyContextMenu, "exec") as exec_mock:
-            click(hierarchy_tlui.view, x, y, RIGHT)
+            click(hierarchy_tlui.view, x, y, "right")
 
         exec_mock.assert_called_once()
 
