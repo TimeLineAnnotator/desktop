@@ -1,6 +1,7 @@
 from typing import Literal
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, QPointF, Qt
+from PySide6.QtGui import QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QGraphicsItem, QGraphicsView
 
@@ -73,6 +74,66 @@ def click_timeline_ui_element_body(
     click_timeline_ui_view(
         item.timeline_ui.view, button, x, y, to_click, modifier, double
     )
+
+
+def send_mouse_event_to_view(
+    view: QGraphicsView,
+    kind: QEvent.Type,
+    x: float,
+    y: float,
+    button: Qt.MouseButton = Qt.MouseButton.NoButton,
+    buttons: Qt.MouseButton = Qt.MouseButton.NoButton,
+):
+    """
+    Sends a real mouse event to the view's viewport, so it goes through
+    TimelineView's own handlers (unlike click_timeline_ui_view, which posts
+    the requests those handlers would post).
+    """
+    viewport = view.viewport()
+    pos = QPointF(x, y)
+    event = QMouseEvent(
+        kind,
+        pos,
+        viewport.mapToGlobal(pos),
+        button,
+        buttons,
+        Qt.KeyboardModifier.NoModifier,
+    )
+    QApplication.sendEvent(viewport, event)
+
+
+def hover_timeline_view(
+    view: QGraphicsView,
+    x: float,
+    y: float = 0,
+    buttons: Qt.MouseButton = Qt.MouseButton.NoButton,
+):
+    """Moves the mouse over the view, holding `buttons`."""
+    send_mouse_event_to_view(view, QEvent.Type.MouseMove, x, y, buttons=buttons)
+
+
+def press_timeline_view(
+    view: QGraphicsView,
+    x: float,
+    y: float,
+    button: Qt.MouseButton = Qt.MouseButton.LeftButton,
+):
+    send_mouse_event_to_view(
+        view, QEvent.Type.MouseButtonPress, x, y, button=button, buttons=button
+    )
+
+
+def release_timeline_view(
+    view: QGraphicsView,
+    x: float,
+    y: float,
+    button: Qt.MouseButton = Qt.MouseButton.LeftButton,
+):
+    send_mouse_event_to_view(view, QEvent.Type.MouseButtonRelease, x, y, button=button)
+
+
+def leave_timeline_view(view: QGraphicsView):
+    QApplication.sendEvent(view, QEvent(QEvent.Type.Leave))
 
 
 def drag_mouse_in_timeline_view(x, y, release=True):

@@ -56,6 +56,7 @@ class SettingsManager(QObject):
             "timeline_background_color": "#EEE",
             "loop_box_shade": "#78c0c0c0",
             "prioritise_performance": "true",
+            "show_hover_guideline": "true",
         },
         "auto-save": {"max_stored_files": 100, "interval_(seconds)": 300},
         "media_metadata": {

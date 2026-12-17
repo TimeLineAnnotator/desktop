@@ -151,6 +151,9 @@ class TiliaMainWindow(QMainWindow):
         if not success:
             return
 
+        # Keep the hover guideline out of the image.
+        post(Post.TIMELINE_VIEW_HOVER, None)
+
         original_zoom = get(Get.CURRENT_ZOOM)
         needs_resize = result != widget.sceneRect().width()
         if needs_resize:
