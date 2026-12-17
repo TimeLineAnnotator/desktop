@@ -853,8 +853,37 @@ class BeatTimeline(Timeline):
         self.clear_cached_metric_positions()
         new_beats_in_measure = self.beats_in_measure.copy()
         new_beats_in_measure[measure_index] = beat_amount
+        if measure_index == len(new_beats_in_measure) - 1:
+            # Left to recalculate_measures, the beats this takes out of the
+            # last measure would fill it up again to what the beat pattern
+            # gives it, undoing the change. They start new measures instead.
+            new_beats_in_measure += self._get_measures_after(new_beats_in_measure)
+            self._extend_measure_numbers_to(len(new_beats_in_measure))
         self.set_data("beats_in_measure", new_beats_in_measure)
         post(Post.BEAT_TIMELINE_MEASURE_NUMBER_CHANGE_DONE, self.id, measure_index)
+
+    def _get_measures_after(self, beats_in_measure: list[int]) -> list[int]:
+        """
+        The beat counts of the measures, laid out by the beat pattern, that the
+        beats left over by `beats_in_measure` make after its last measure.
+        """
+        leftover_beats = len(self) - sum(beats_in_measure)
+        if leftover_beats <= 0 or not self.beat_pattern:
+            return []
+        return self.get_extension_from_beat_pattern(
+            self.beat_pattern,
+            leftover_beats,
+            start_index=len(beats_in_measure) % len(self.beat_pattern),
+        )
+
+    def _extend_measure_numbers_to(self, measure_count: int) -> None:
+        # Before beats_in_measure grows: a beat's metric position looks up the
+        # number of its measure.
+        measure_numbers = self.measure_numbers.copy()
+        while len(measure_numbers) < measure_count:
+            measure_numbers.append(measure_numbers[-1] + 1 if measure_numbers else 1)
+        if len(measure_numbers) > len(self.measure_numbers):
+            self.set_data("measure_numbers", measure_numbers)
 
     def distribute_beats(self, measure_index: int) -> None:
         self.component_manager.distribute_beats(measure_index)
