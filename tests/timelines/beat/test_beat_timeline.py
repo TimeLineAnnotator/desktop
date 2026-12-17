@@ -953,6 +953,22 @@ class TestMetricPositionInLastMeasure:
             [11],
         ]
 
+    def test_metric_fractions_after_adding_a_beat_inside_last_measure(self, beat_tlui):
+        for time in [*range(10), 11]:
+            commands.execute("timeline.beat.add", time=time)
+
+        tl = beat_tlui.timeline
+        with undoable():
+            commands.execute("timeline.beat.add", time=10)
+            # Checked before undoable's redo, which recalculates from scratch.
+            assert [tl.time_to_metric_fraction[t] for t in range(8, 12)] == [
+                3.0,
+                3.25,
+                3.5,
+                3.75,
+            ]
+            assert [b.metric_position.beat for b in tl][8:] == [1, 2, 3, 4]
+
     def test_metric_position_request_in_last_measure(self, beat_tlui):
         for time in range(12):
             commands.execute("timeline.beat.add", time=time)

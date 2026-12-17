@@ -267,3 +267,18 @@ class TestNoValidRows:
         commands.execute("media.seek", 2)
         commands.execute("timeline.beat.add")
         assert len(beat_tlui) == 2
+
+
+# Guards against the import going quadratic again: before it recalculated
+# measures once per row, 1000 beats took about 50 s.
+@pytest.mark.timeout(10)
+def test_import_many_beats_from_csv(beat_tlui, tilia_state):
+    tilia_state.set_duration(1000, scale_timelines="no")
+    data = "time\n" + "\n".join(str(i) for i in range(1000))
+
+    with undoable():
+        success, errors = import_from_csv("beat", "time", data)
+
+    assert success
+    assert errors == []
+    assert len(beat_tlui) == 1000

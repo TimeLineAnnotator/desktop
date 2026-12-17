@@ -8,6 +8,7 @@ from tilia.parsers.csv.base import (
     get_column_not_found_error_message,
     get_params_indices,
 )
+from tilia.requests import Post, post
 from tilia.timelines.beat.timeline import BeatTimeline
 from tilia.timelines.component_kinds import ComponentKind
 
@@ -165,13 +166,18 @@ def beats_from_csv(
             timeline, rows, is_reading_beats="is_first_in_measure" in params_to_indices
         )
 
-    for row in rows:
-        component, fail_reason = timeline.create_component(
-            ComponentKind.BEAT, time=row.time
-        )
-        if not component:
-            errors.append(fail_reason)
+    # Recalculating measures per beat makes the import quadratic in the number
+    # of beats, so suppress it and recalculate once at the end.
+    component_manager = timeline.component_manager
+    with component_manager.suppressing_is_first_in_measure():
+        for row in rows:
+            component, fail_reason = timeline.create_component(
+                ComponentKind.BEAT, time=row.time
+            )
+            if not component:
+                errors.append(fail_reason)
 
-        timeline.recalculate_measures()
-
+    timeline.recalculate_measures()
+    component_manager.update_is_first_in_measure_of_subsequent_beats(0)
+    post(Post.BEAT_TIMELINE_MEASURE_NUMBER_CHANGE_DONE, timeline.id, 0)
     return True, errors
