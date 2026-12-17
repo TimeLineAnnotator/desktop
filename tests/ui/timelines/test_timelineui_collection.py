@@ -799,7 +799,7 @@ class TestSelectionBoxes:
         x = center.x() - body_rect.width()
         y = center.y()
         view = marker_ui.timeline_ui.view
-        click_timeline_ui_view(view, "left", x, y, view.itemAt(int(x), int(y)))
+        click_timeline_ui_view(view, "left", x, y)
         return x, y
 
     def test_move_shorter_than_drag_distance_does_not_select(

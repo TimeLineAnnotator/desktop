@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QToolButton
 from tests.mock import Serve
 from tests.ui.timelines.interact import (
     click_timeline_ui,
+    click_timeline_ui_item,
     click_timeline_ui_view,
     drag_mouse_in_timeline_view,
     press_key,
@@ -628,7 +629,7 @@ class TestJoinRanges:
         save_and_reopen(tmp_path)
 
         loaded = tluis[0]
-        click_end_handle(loaded[0])
+        click_join_separator(loaded[0])
         drag_mouse_in_timeline_view(time_x_converter.get_x_by_time(15), 0)
         assert loaded[0].get_data("end") == 15
         assert loaded[1].get_data("start") == 15
@@ -735,7 +736,8 @@ class TestRangeLabel:
 
 class TestJoinedDrag:
     def test_drag_end_of_left_range_moves_partner_start(self, range_tlui, tilia_state):
-        r1, r2 = add_and_join_ranges(range_tlui, [(10, 20), (20, 30)])
+        # The handles overlap, and the one of the range added last is on top.
+        r1, r2 = add_and_join_ranges(range_tlui, [(20, 30), (10, 20)])
 
         click_end_handle(r1)
         drag_mouse_in_timeline_view(time_x_converter.get_x_by_time(15), 0)
@@ -755,7 +757,7 @@ class TestJoinedDrag:
     ):
         r1, r2 = add_and_join_ranges(range_tlui, [(10, 20), (20, 30)])
 
-        click_end_handle(r1)
+        click_join_separator(r1)
         drag_mouse_in_timeline_view(time_x_converter.get_x_by_time(0), 0)
         assert r1.get_data("end") > r1.get_data("start")
         assert r2.get_data("start") == r1.get_data("end")
@@ -763,7 +765,7 @@ class TestJoinedDrag:
     def test_drag_joined_edge_clamped_at_right_range_end(self, range_tlui, tilia_state):
         r1, r2 = add_and_join_ranges(range_tlui, [(10, 20), (20, 30)])
 
-        click_end_handle(r1)
+        click_join_separator(r1)
         drag_mouse_in_timeline_view(time_x_converter.get_x_by_time(50), 0)
         assert r2.get_data("start") < r2.get_data("end")
         assert r1.get_data("end") == r2.get_data("start")
@@ -837,7 +839,8 @@ class TestJoinedHandleVisibility:
         # the body underneath, starting a selection box instead of a drag.
         r1, r2 = add_and_join_ranges(range_tlui, [(10, 20), (20, 30)])
 
-        click_end_handle(r1)
+        # Next to the separator, r2's handle is on top of r1's.
+        click_start_handle(r2)
         drag_mouse_in_timeline_view(time_x_converter.get_x_by_time(15), 0)
         # Drag succeeded only if both edges moved together.
         assert r1.get_data("end") == 15
@@ -3714,7 +3717,7 @@ class TestCommentsIndicator:
         commands.execute("timeline.range.add_range", start=0, end=10)
         elem = range_tlui[0]
         range_tlui.timeline.set_component_data(elem.id, "comments", "note")
-        click_timeline_ui_view(range_tlui.view, "left", 0, 0, elem.comments_icon)
+        click_timeline_ui_item(elem, elem.comments_icon)
         assert elem.is_selected()
 
     def test_dragging_icon_moves_range(self, range_tlui, tilia_state):
@@ -3725,7 +3728,7 @@ class TestCommentsIndicator:
         commands.execute("timeline.range.add_range", start=20, end=40)
         elem = range_tlui[0]
         range_tlui.timeline.set_component_data(elem.id, "comments", "note")
-        click_timeline_ui_view(range_tlui.view, "left", 0, 0, elem.comments_icon)
+        click_timeline_ui_item(elem, elem.comments_icon)
         center_x = time_x_converter.get_x_by_time(30)
         target_x = time_x_converter.get_x_by_time(60)
         drag_mouse_in_timeline_view(center_x, 0, release=False)
