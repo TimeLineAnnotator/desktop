@@ -296,6 +296,16 @@ class TimelineUIs:
             self.on_zoom_set,
             "Set Zoom Level",
         )
+        commands.register(
+            "view.toggle_hover_guideline",
+            self.on_toggle_hover_guideline,
+            "Show hover &guideline",
+        )
+        hover_guideline_action = commands.get_qaction("view.toggle_hover_guideline")
+        hover_guideline_action.setCheckable(True)
+        hover_guideline_action.setChecked(
+            settings.get("general", "show_hover_guideline")
+        )
 
     def on_timeline_command(
         self,
@@ -487,6 +497,8 @@ class TimelineUIs:
             (Post.TIMELINE_VIEW_LEFT_BUTTON_DRAG, self._on_timeline_ui_left_drag),
             (Post.TIMELINE_VIEW_LEFT_BUTTON_RELEASE, self.on_timeline_ui_left_released),
             (Post.TIMELINE_VIEW_RIGHT_CLICK, self._on_timeline_ui_right_click),
+            (Post.TIMELINE_VIEW_HOVER, self.on_timeline_view_hover),
+            (Post.SETTINGS_UPDATED, self.on_settings_updated),
             (Post.SHARED_SHORTCUT_FIRED, self.on_shared_shortcut_fired),
             (Post.TIMELINES_AUTO_SCROLL_UPDATE, self.set_auto_scroll),
             (
@@ -964,6 +976,28 @@ class TimelineUIs:
             self.selection_boxes_above = True
 
             create_selection_box_above()
+
+    def on_toggle_hover_guideline(self, show: bool | None = None) -> None:
+        """Shows or hides the hover guideline. Toggles it when `show` is None."""
+        if show is None:
+            show = not settings.get("general", "show_hover_guideline")
+        settings.set("general", "show_hover_guideline", show)
+        post(Post.SETTINGS_UPDATED, ["general"])
+
+    def on_settings_updated(self, updated_settings: list[str]) -> None:
+        if "general" not in updated_settings:
+            return
+        show = settings.get("general", "show_hover_guideline")
+        commands.get_qaction("view.toggle_hover_guideline").setChecked(show)
+        if not show:
+            self.on_timeline_view_hover(None)
+
+    def on_timeline_view_hover(self, x: int | None) -> None:
+        """Moves the hover guideline of every timeline to `x`; hides it if None."""
+        if not settings.get("general", "show_hover_guideline"):
+            x = None
+        for timeline_ui in self._timeline_uis:
+            timeline_ui.view.set_hover_x(x)
 
     def on_timeline_ui_left_released(self):
         self.clear_selection_boxes()

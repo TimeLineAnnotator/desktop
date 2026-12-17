@@ -211,6 +211,8 @@ class ViewMenu(QMenu):
     def add_default_items(self):
         self.addAction(get_qaction("view.zoom.in"))
         self.addAction(get_qaction("view.zoom.out"))
+        self.addSeparator()
+        self.addAction(get_qaction("view.toggle_hover_guideline"))
 
     def update_items(self, window_id: int, window_state: WindowState, window_title=""):
         if not self.windows:

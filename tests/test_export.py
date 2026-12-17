@@ -6,6 +6,7 @@ from PIL import Image
 from tests.conftest import parametrize_component
 from tests.constants import EXAMPLE_MEDIA_PATH
 from tests.mock import Serve
+from tests.ui.timelines.interact import hover_timeline_view
 from tilia.requests import Get, Post, get, post
 from tilia.settings import settings
 from tilia.timelines.base.timeline import TimelineFlag
@@ -170,6 +171,24 @@ class TestExportImage:
 
         assert scene.sceneRect().width() == original_width
         assert scene.sceneRect().height() == original_height
+
+    def test_hover_guideline_is_not_in_the_image(self, qtui, monkeypatch, tmp_path):
+        self._add_timeline()
+        view = get(Get.TIMELINE_UIS)[0].view
+        width = get(Get.MAIN_WINDOW).centralWidget().scene().sceneRect().width()
+        monkeypatch.setattr(ResizeRect, "new_size", lambda *_: [True, width])
+        commands.execute("view.toggle_hover_guideline", True)
+        commands.execute("file.export.img", tmp_path / "before.png")
+
+        hover_timeline_view(view, 300)
+        assert view.hover_x == 300
+        commands.execute("file.export.img", tmp_path / "hovering.png")
+
+        with (
+            Image.open(tmp_path / "before.png") as before,
+            Image.open(tmp_path / "hovering.png") as hovering,
+        ):
+            assert hovering.tobytes() == before.tobytes()
 
     def test_image_export_resize_rejected(self, qtui, monkeypatch, tmp_path):
         image_path = tmp_path / "tl_image.jpg"
