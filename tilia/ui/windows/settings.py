@@ -1,3 +1,5 @@
+from typing import Any
+
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -35,7 +37,7 @@ class SettingsWindow(QDialog):
         self.setWindowTitle("Settings")
         self.setFixedSize(400, 400)
         self.settings = {}
-        self.settings_original = {}
+        self.applied_values: dict[str, dict[str, Any]] = {}
         self.setLayout(QVBoxLayout())
         self.setup_layout()
         self.show()
@@ -97,7 +99,7 @@ class SettingsWindow(QDialog):
 
             self.form_layout.addRow(pretty_label(group_name), None)
             self.settings[group_name] = {}
-            for name, value in self.settings_original[group_name].items():
+            for name, value in current_settings[group_name].items():
                 if group_name == "beat_timeline" and name == "default_height":
                     continue
                 widget = get_widget_for_value(self, value)
@@ -112,18 +114,19 @@ class SettingsWindow(QDialog):
             filled_fields.append(group_name)
             self.add_separator()
 
-        self.settings_original = settings.get_dict()
+        current_settings = settings.get_dict()
         filled_fields = []
         add_group("general")
         for group_name in (
             group_name
-            for group_name in self.settings_original.keys()
+            for group_name in current_settings.keys()
             if "timeline" in group_name
         ):
             add_group(group_name)
-        for group_name in self.settings_original.keys() - set(filled_fields + ["dev"]):
+        for group_name in current_settings.keys() - set(filled_fields + ["dev"]):
             add_group(group_name)
         add_group("dev")
+        self.applied_values = self._get_widget_values()
         self.adjustSize()
 
     def reset_fields(self) -> None:
@@ -145,30 +148,34 @@ class SettingsWindow(QDialog):
         # The widgets are kept as they are: rebuilding them would scroll the list
         # back to its top. A value that is normalised when saved (text is
         # lower-cased, blank lines are dropped) keeps showing as typed until the
-        # window is reopened. settings_original is the live settings dict (see
-        # populate), so it already holds the applied values.
+        # window is reopened.
         self._save_edits(self._get_edits())
+        self.applied_values = self._get_widget_values()
 
     def closeEvent(self, event):
         post(Post.WINDOW_CLOSE_DONE, WindowKind.SETTINGS)
         super().closeEvent(event)
 
-    def _get_edits(self) -> dict:
-        new_settings = {
+    def _get_widget_values(self) -> dict[str, dict[str, Any]]:
+        return {
             group_name: {
                 name: get_value_for_widget(widget) for name, widget in setting.items()
             }
             for group_name, setting in self.settings.items()
         }
-        edited_settings = {}
-        for group_name, setting in new_settings.items():
+
+    def _get_edits(self) -> dict[str, dict[str, Any]]:
+        """The values edited since the window was filled or last applied.
+
+        They are not compared with the settings themselves: those can change
+        outside the window while it is open (e.g. from the View menu or the
+        options toolbar), and applying must not undo that.
+        """
+        edited_settings: dict[str, dict[str, Any]] = {}
+        for group_name, setting in self._get_widget_values().items():
             for name, value in setting.items():
-                if (
-                    new_settings[group_name][name]
-                    != self.settings_original[group_name][name]
-                ):
-                    edited_settings.setdefault(group_name, {})
-                    edited_settings[group_name][name] = value
+                if value != self.applied_values[group_name][name]:
+                    edited_settings.setdefault(group_name, {})[name] = value
         return edited_settings
 
     def _save_edits(self, edited_settings: dict) -> None:
