@@ -143,3 +143,15 @@ class TestRestoreDefaults:
         stop_listening_to_all(listener)
 
         assert told == [(["range_timeline"], False)]
+
+
+class TestSettingChangedOutsideTheWindow:
+    def test_apply_keeps_it(self, settings_window):
+        # As the options toolbar does while the window is open.
+        settings.set("general", "auto-scroll", ScrollType.BY_PAGE)
+        widget = settings_window.settings["range_timeline"]["default_row_height"]
+        widget.setValue(widget.value() + 10)
+
+        click_apply(settings_window)
+
+        assert settings.get("general", "auto-scroll") is ScrollType.BY_PAGE
