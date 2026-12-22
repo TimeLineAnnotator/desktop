@@ -4,7 +4,7 @@ from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import QDialogButtonBox
 
 from tests.ui.timelines.interact import press_key
-from tilia.requests import Post, post
+from tilia.requests import Post, listen, post, stop_listening_to_all
 from tilia.settings import settings
 from tilia.ui import commands, shortcuts_sheet
 from tilia.ui.enums import ScrollType
@@ -102,3 +102,44 @@ class TestShortcut:
             Shortcut("Ctrl+,", "Settings", "Edit → Settings", "window.open.settings")
             in global_shortcuts.shortcuts
         )
+
+
+def click_restore_defaults(window):
+    window.button_box.button(QDialogButtonBox.StandardButton.RestoreDefaults).click()
+
+
+class TestRestoreDefaults:
+    def test_restores_settings_and_widgets(self, settings_window, range_tlui):
+        default = settings.get("range_timeline", "default_row_height")
+        widget = settings_window.settings["range_timeline"]["default_row_height"]
+        widget.setValue(default + 10)
+        click_apply(settings_window)
+
+        click_restore_defaults(settings_window)
+
+        assert settings.get("range_timeline", "default_row_height") == default
+        assert range_tlui.default_row_height == default
+        widget = settings_window.settings["range_timeline"]["default_row_height"]
+        assert widget.value() == default
+
+    def test_listeners_are_told_after_the_settings_are_restored(self, settings_window):
+        # Booleans have "true" or "false" as defaults, and are read as bools.
+        settings.set("range_timeline", "split_all_rows", True)
+        told = []
+
+        class Listener:
+            pass
+
+        listener = Listener()
+        listen(
+            listener,
+            Post.SETTINGS_UPDATED,
+            lambda groups: told.append(
+                (groups, settings.get("range_timeline", "split_all_rows"))
+            ),
+        )
+
+        click_restore_defaults(settings_window)
+        stop_listening_to_all(listener)
+
+        assert told == [(["range_timeline"], False)]
