@@ -126,27 +126,18 @@ class SettingsWindow(QDialog):
         add_group("dev")
         self.adjustSize()
 
-    def reset_fields(self):
-        default_settings = settings.DEFAULT_SETTINGS
-        current_settings = {
-            group_name: {
-                name: get_value_for_widget(widget) for name, widget in setting.items()
-            }
-            for group_name, setting in self.settings.items()
-        }
-        edited_settings = {}
-        for group_name, setting in current_settings.items():
-            for name in setting.keys():
-                if (
-                    current_settings[group_name][name]
-                    != default_settings[group_name][name]
-                ):
-                    edited_settings.setdefault(group_name, {})
-                    edited_settings[group_name][name] = default_settings[group_name][
-                        name
-                    ]
-        self._save_edits(edited_settings)
+    def reset_fields(self) -> None:
+        old_settings = settings.get_dict()
         settings.reset_to_default()
+        new_settings = settings.get_dict()
+        post(
+            Post.SETTINGS_UPDATED,
+            [
+                group_name
+                for group_name in new_settings
+                if new_settings[group_name] != old_settings.get(group_name)
+            ],
+        )
         self.clear_layout()
         self.setup_layout()
 
