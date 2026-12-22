@@ -72,7 +72,7 @@ Rule of thumb: anything a user could trigger is a command; anything only the cod
 ### Other key modules
 
 - `tilia/file/` — `.tla` file format (`TiliaFile` dataclass), save/load, autosave.
-- `tilia/media/` — Qt-based audio/video players; YouTube player embeds HTML/CSS in `media/player/`.
+- `tilia/media/` — Qt-based audio/video players; YouTube player embeds HTML/CSS/JS in `media/player/`.
 - `tilia/parsers/` — CSV (`parsers/csv/<kind>.py`) and MusicXML (`parsers/score/musicxml.py`) import. `parsers/__init__.py::get_import_function` dispatches by `(TimelineKind, by={"time"|"measure"})`.
 - `tilia/ui/qtui.py` — `QtUI` and `TiliaMainWindow`; builds menubar, toolbars, dock widgets.
 - `tilia/ui/cli/` — click-style CLI exposing a subset of features.
