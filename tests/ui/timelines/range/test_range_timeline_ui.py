@@ -759,7 +759,8 @@ class TestJoinedDrag:
 
         click_join_separator(r1)
         drag_mouse_in_timeline_view(time_x_converter.get_x_by_time(0), 0)
-        assert r1.get_data("end") > r1.get_data("start")
+        # Just past the start of r1, at 10.
+        assert 10 < r1.get_data("end") < 11
         assert r2.get_data("start") == r1.get_data("end")
 
     def test_drag_joined_edge_clamped_at_right_range_end(self, range_tlui, tilia_state):
@@ -767,7 +768,8 @@ class TestJoinedDrag:
 
         click_join_separator(r1)
         drag_mouse_in_timeline_view(time_x_converter.get_x_by_time(50), 0)
-        assert r2.get_data("start") < r2.get_data("end")
+        # Just before the end of r2, at 30.
+        assert 29 < r2.get_data("start") < 30
         assert r1.get_data("end") == r2.get_data("start")
 
     def test_drag_unjoined_handle_after_separate_works_normally(
