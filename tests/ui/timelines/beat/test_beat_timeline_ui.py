@@ -1,4 +1,4 @@
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -8,17 +8,21 @@ from tests.ui.timelines.interact import drag_mouse_in_timeline_view
 from tests.utils import (
     get_command_action,
     get_command_names,
+    import_from_csv,
     reloadable,
+    save_and_reopen,
     undoable,
 )
-from tilia.requests import Get, Post, post
+from tilia.requests import Get, Post, get, post
 from tilia.settings import settings
 from tilia.timelines.beat.timeline import BeatTimeline
 from tilia.ui import commands
 from tilia.ui.commands import get_qaction
 from tilia.ui.coords import time_x_converter
 from tilia.ui.timelines.beat.context_menu import BeatContextMenu
+from tilia.ui.timelines.beat.element import BeatUI
 from tilia.ui.windows import WindowKind
+from tilia.ui.windows.fill_beat_timeline import FillBeatTimeline
 
 
 def get_displayed_measure_number(beat_ui):
@@ -993,3 +997,84 @@ class TestDragSelection:
         drag_mouse_in_timeline_view(time_x_converter.get_x_by_time(40), 1)
 
         assert beat_tlui.selected_elements == [beat_tlui[0]]
+
+
+class TestBeatsAreDrawn:
+    """What the user sees of each beat: the length of its line and its label."""
+
+    @pytest.fixture(autouse=True)
+    def label_every_measure(self, beat_tlui):
+        settings.set("beat_timeline", "display_measure_periodicity", 1)
+
+    @staticmethod
+    def add_beats(times):
+        for time in times:
+            commands.execute("timeline.beat.add", time=time)
+
+    @staticmethod
+    def get_line_heights(beat_tlui):
+        return [beat_ui.body.line().y2() for beat_ui in beat_tlui]
+
+    @staticmethod
+    def get_labels(beat_tlui):
+        return [get_displayed_measure_number(beat_ui) for beat_ui in beat_tlui]
+
+    def assert_measures_of_four(self, beat_tlui, beat_count):
+        assert self.get_line_heights(beat_tlui) == [
+            BeatUI.HEIGHT_SHORT if i % 4 else BeatUI.HEIGHT_TALL
+            for i in range(beat_count)
+        ]
+        assert self.get_labels(beat_tlui) == [
+            "" if i % 4 else str(i // 4 + 1) for i in range(beat_count)
+        ]
+
+    def test_after_fill(self, beat_tlui):
+        fill = (beat_tlui.timeline, BeatTimeline.FillMethod.BY_AMOUNT, 10)
+        with patch.object(FillBeatTimeline, "select", return_value=(True, fill)):
+            with undoable():
+                commands.execute("timeline.beat.fill")
+                # Checked before undoable's redo, which redraws every beat.
+                self.assert_measures_of_four(beat_tlui, 10)
+
+    def test_after_csv_import(self, beat_tlui):
+        data = "time\n" + "\n".join(str(i) for i in range(10))
+        with undoable():
+            success, errors = import_from_csv("beat", "time", data)
+            self.assert_measures_of_four(beat_tlui, 10)
+
+        assert success, errors
+
+    def test_after_save_and_reopen(self, beat_tlui, tluis, tmp_path):
+        self.add_beats(range(10))
+
+        save_and_reopen(tmp_path)
+
+        self.assert_measures_of_four(tluis[0], 10)
+
+    def test_after_duplicating_the_timeline(self, beat_tlui, tluis):
+        self.add_beats(range(10))
+
+        with undoable():
+            commands.execute("timeline.duplicate", beat_tlui)
+            self.assert_measures_of_four(tluis[1], 10)
+
+    def test_after_undoing_the_deletion_of_the_timeline(self, beat_tlui, tluis):
+        self.add_beats(range(10))
+
+        commands.execute("timeline.delete", beat_tlui, confirm=False)
+        commands.execute("edit.undo")
+
+        self.assert_measures_of_four(tluis[0], 10)
+
+    def test_after_adding_a_beat_when_two_share_a_time(self, beat_tlui, tilia_state):
+        # With beats 1 px apart, dragging one puts it on its neighbour.
+        tilia_state.set_duration(get(Get.PLAYBACK_AREA_WIDTH), scale_timelines="no")
+        self.add_beats(range(100, 109))
+        click_beat_ui(beat_tlui[4])
+        drag_mouse_in_timeline_view(time_x_converter.get_x_by_time(0), 0)
+        assert beat_tlui[4].time == beat_tlui[5].time
+
+        # Not undoable: restoring the state drops one of the two beats.
+        commands.execute("timeline.beat.add", time=200)
+
+        self.assert_measures_of_four(beat_tlui, 10)

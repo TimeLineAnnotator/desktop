@@ -4,7 +4,7 @@ import pytest
 
 from tests.mock import ServeSequence
 from tests.ui.timelines.beat.interact import set_measure_number
-from tests.utils import load_youtube_media, undoable
+from tests.utils import import_from_csv, load_youtube_media, undoable
 from tilia.requests import Get, get
 from tilia.timelines.base.metric_position import MetricPosition
 from tilia.timelines.beat.timeline import BeatTimeline
@@ -973,6 +973,38 @@ class TestMetricPositionInLastMeasure:
             3,
             4,
         ]
+
+
+class TestMetricFractionOfInterpolatedTimes:
+    """Importing by measure and fraction stores times between beats, which must
+    not outlive a change of the beats around them."""
+
+    @pytest.fixture
+    def marker_between_beats(self, beat_tlui, marker_tlui):
+        for time in range(8):
+            commands.execute("timeline.beat.add", time=time)
+        success, errors = import_from_csv(
+            "marker", "measure", "measure,fraction\n1,0.375"
+        )
+        assert success, errors
+        assert marker_tlui[0].get_data("time") == 1.5
+
+    def test_add_beat_at_interpolated_time(self, beat_tlui, marker_between_beats):
+        with undoable():
+            commands.execute("timeline.beat.add", time=1.5)
+            assert [
+                beat_tlui.timeline.get_metric_fraction_by_time(t)
+                for t in (0, 1, 1.5, 2, 3, 4, 5, 6, 7)
+            ] == [1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3]
+
+    @pytest.mark.parametrize(
+        "added,expected", [(1.2, 1.59375), (0.5, 1.625), (3.5, 1.375)]
+    )
+    def test_add_beat_elsewhere(self, beat_tlui, marker_between_beats, added, expected):
+        with undoable():
+            commands.execute("timeline.beat.add", time=added)
+            fraction = beat_tlui.timeline.get_metric_fraction_by_time(1.5)
+            assert fraction == pytest.approx(expected)
 
 
 class TestCrop:
