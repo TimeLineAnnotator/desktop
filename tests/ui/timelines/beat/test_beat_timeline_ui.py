@@ -676,6 +676,92 @@ class TestSetBeatAmountInMeasure:
         assert beat_tlui.timeline.beats_in_measure == [4, 4, 4, 4, 5, 1]
 
 
+class TestSetBeatAmountInSeveralMeasures:
+    @staticmethod
+    def select_measures(beat_tlui, measure_indices):
+        # Six measures of four beats: the second beat of each measure.
+        for i in measure_indices:
+            click_beat_ui(beat_tlui[i * 4 + 1], modifier="ctrl")
+
+    @pytest.fixture(autouse=True)
+    def six_measures(self, beat_tlui):
+        beat_tlui.timeline.beat_pattern = [4]
+        for t in range(24):
+            commands.execute("timeline.beat.add", time=t)
+        assert beat_tlui.timeline.beats_in_measure == [4] * 6
+
+    @pytest.mark.parametrize("amount", [3, 5])
+    @pytest.mark.parametrize(
+        "measure_indices",
+        [
+            pytest.param([1, 3], id="non-adjacent"),
+            pytest.param([3, 1], id="non-adjacent-reversed"),
+            pytest.param([1, 2], id="adjacent"),
+            pytest.param([2, 1], id="adjacent-reversed"),
+        ],
+    )
+    def test_middle_measures(self, beat_tlui, measure_indices, amount):
+        self.select_measures(beat_tlui, measure_indices)
+
+        with undoable():
+            commands.execute("timeline.beat.set_amount_in_measure", amount=amount)
+
+        beats_in_measure = beat_tlui.timeline.beats_in_measure
+        assert [beats_in_measure[i] for i in measure_indices] == [amount] * 2
+
+    @pytest.mark.parametrize(
+        "measure_indices",
+        [
+            pytest.param([5], id="last"),
+            pytest.param([3, 5], id="non-adjacent"),
+            pytest.param([5, 3], id="non-adjacent-reversed"),
+            pytest.param([4, 5], id="adjacent"),
+            pytest.param([5, 4], id="adjacent-reversed"),
+            pytest.param(list(range(6)), id="all"),
+            pytest.param(list(reversed(range(6))), id="all-reversed"),
+        ],
+    )
+    def test_fewer_beats_in_measures_up_to_the_last(self, beat_tlui, measure_indices):
+        self.select_measures(beat_tlui, measure_indices)
+
+        with undoable():
+            commands.execute("timeline.beat.set_amount_in_measure", amount=3)
+
+        beats_in_measure = beat_tlui.timeline.beats_in_measure
+        assert [beats_in_measure[i] for i in measure_indices] == [3] * len(
+            measure_indices
+        )
+        assert sum(beats_in_measure) == 24
+
+    def test_more_beats_in_measures_up_to_the_last(self, beat_tlui):
+        # The last measure only has the beats that are left.
+        self.select_measures(beat_tlui, [3, 4])
+
+        commands.execute("timeline.beat.set_amount_in_measure", amount=5)
+
+        assert beat_tlui.timeline.beats_in_measure == [4, 4, 4, 5, 5, 2]
+
+    def test_beats_left_by_the_last_measure_start_new_measures(self, beat_tlui):
+        self.select_measures(beat_tlui, [4, 5])
+
+        commands.execute("timeline.beat.set_amount_in_measure", amount=2)
+
+        assert beat_tlui.timeline.beats_in_measure == [4, 4, 4, 4, 2, 2, 4]
+        assert beat_tlui.timeline.measure_numbers[:7] == [1, 2, 3, 4, 5, 6, 7]
+        downbeats = [b.get_data("is_first_in_measure") for b in beat_tlui][16:]
+        assert downbeats == [True, False, True, False, True, False, False, False]
+
+    def test_new_measures_are_kept_after_reopening(self, beat_tlui, tmp_path):
+        self.select_measures(beat_tlui, [5])
+        commands.execute("timeline.beat.set_amount_in_measure", amount=1)
+
+        @reloadable(tmp_path / "test.tla")
+        def check():
+            timeline = beat_tlui.timeline
+            assert timeline.beats_in_measure == [4, 4, 4, 4, 4, 1, 3]
+            assert timeline.measure_numbers[:7] == [1, 2, 3, 4, 5, 6, 7]
+
+
 class TestFillWithBeats:
     @pytest.fixture(autouse=True)
     def setup(self, beat_tlui):
