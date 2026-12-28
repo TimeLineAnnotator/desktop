@@ -74,6 +74,12 @@ def show_problems(name: str, lines: list[str]) -> None:
         _OnceShown(window, show)
 
 
+def window_shown() -> bool:
+    """Whether TiLiA's window has shown. A file named when TiLiA starts opens before
+    it does."""
+    return get(Get.MAIN_WINDOW).isVisible()
+
+
 def when_window_shown(callback: Callable[[], None]) -> bool:
     """Calls `callback` once TiLiA's window shows, after the dialog made last of those
     waiting for it, once that one is closed. A file named when TiLiA starts opens

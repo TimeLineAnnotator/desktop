@@ -424,10 +424,14 @@ class TestTheOtherComponents:
             " 00:01.0–00:03.0)"
         ]
 
-    def test_two_hierarchies_that_cross_in_an_old_file(self, opening, tmp_path):
+    def test_two_hierarchies_that_cross_in_an_old_file(
+        self, opening, main_window, tmp_path
+    ):
         # 0.7.0.tla's hierarchy from 0 s to its end crosses the three others, and
         # the one from 0 s to 4.5 s crosses the one below it. The core names them
-        # by the old file's lines and ids.
+        # by the old file's lines and ids. Its media isn't found: with TiLiA's window
+        # shown, its warnings don't wait for the question to look for it
+        # (TimeLineAnnotator/project-management#708, 2 b).
         lines = lines_shown(an_old_file_from_wp3(tmp_path))
 
         assert [line for line in lines if OVERLAP in line] == [
@@ -438,7 +442,9 @@ class TestTheOtherComponents:
             " Formal analysis, 00:00.0–00:02.0)",
         ]
 
-    def test_two_markers_at_one_time_in_an_old_file(self, opening, tmp_path):
+    def test_two_markers_at_one_time_in_an_old_file(
+        self, opening, main_window, tmp_path
+    ):
         # Its second marker, "PAC", moved to the first's time.
         def at_one_time(content):
             content["timelines"]["6"]["components"]["8"]["time"] = 1.25

@@ -71,6 +71,8 @@ class Get(Enum):
     # A function to call once TiLiA's window has shown, after the dialogs waiting for
     # it to show; replies True, or False, without calling it, if the window has shown.
     WHEN_WINDOW_SHOWN = auto()
+    # Whether TiLiA's window has shown: a file named when TiLiA starts opens before.
+    WINDOW_SHOWN = auto()
     WINDOW_GEOMETRY = auto()
     WINDOW_STATE = auto()
     CURRENT_ZOOM = auto()

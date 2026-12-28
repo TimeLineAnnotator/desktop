@@ -8,7 +8,7 @@ import re
 import traceback
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 import tilia.constants
 import tilia.dirs
@@ -73,6 +73,14 @@ class App:
         # The file opened last, which what TiLiA asks once it is open, after its
         # warnings, is about; None once it is cleared, or TiLiA closes.
         self._opening: OpenDocument | None = None
+        # The media of the file being opened, which isn't found, to ask the person to
+        # look for once TiLiA's window has shown: a file named when TiLiA starts opens
+        # before (TimeLineAnnotator/project-management#708, 2 b).
+        self._media_to_look_for: _MediaToLookFor | None = None
+        # True while the media the person picked for a file named as TiLiA started
+        # loads: the length it reports is handled once the file's warnings are shown,
+        # as one reported as a file loads is (FR-034).
+        self._length_waits = False
 
     def __str__(self):
         return get_tilia_class_string(self)
@@ -204,14 +212,87 @@ class App:
             if not success:
                 return False
         answers = self._length_answers
-        if not self._do_open(Path(path)):
+        self._media_to_look_for = None
+        opened = self._do_open(Path(path))
+        looking, self._media_to_look_for = self._media_to_look_for, None
+        if not opened:
             return False
         file = self.file_manager.file
         reported = self._length_on_load
         self._opening = file
+        if looking is not None:
+            # Its media wasn't found as TiLiA started: what TiLiA says and asks about
+            # it comes first, once the window has shown, then the warnings.
+            self._when_window_shown(
+                lambda: self._once_shown_looking(file, looking, answers)
+            )
+            return True
         self._show_problems(file)
         self._when_window_shown(lambda: self._once_open(file, reported, answers))
         return True
+
+    def _once_shown_looking(
+        self, file: OpenDocument, looking: _MediaToLookFor, answers: int
+    ) -> None:
+        """Once TiLiA's window has shown, about `file`, named as TiLiA started, whose
+        media wasn't found: that it wasn't, and the question to look for it; then the
+        file's warnings; then what TiLiA asks about the length of the media picked
+        (FR-034). So every question about the file comes over the window, in that
+        order (TimeLineAnnotator/project-management#708, 2 b).
+
+        Nothing is asked about a file another one has replaced since, as TiLiA
+        started or while it asked, but its warnings show, as those of a file opened
+        before another as TiLiA starts do (TimeLineAnnotator/project-management#612,
+        2 a); once TiLiA closes, nothing shows."""
+        if self._opening is file:
+            self._look_for_media_once_shown(file, looking)
+        if self._opening is None:
+            # TiLiA closed while it asked.
+            return
+        self._show_problems(file)
+        # The length the media picked reported, if any, as one reported as the file
+        # loaded is handled: a report since has been handled when it came.
+        self._once_open(file, self.duration, answers)
+
+    def _look_for_media_once_shown(
+        self, file: OpenDocument, looking: _MediaToLookFor
+    ) -> None:
+        """What `_setup_file_media` says and asks as a file loads when its media
+        isn't found, for `file`, named as TiLiA started, once it is open and TiLiA's
+        window has shown. The media picked is loaded as it is as a file loads: TiLiA
+        remembers where it is and the file keeps its path (FR-032), its length waits
+        for the file's warnings (FR-034), and the undo history starts with it.
+
+        Nothing more is asked once another file has replaced `file`, as the system
+        can open one while a dialog is up, or TiLiA has closed."""
+        tilia.errors.display(tilia.errors.MEDIA_NOT_FOUND, looking.stored)
+        if self._opening is not file:
+            return
+        confirm = get(Get.FROM_USER_RETRY_MEDIA_PATH)
+        if not confirm or self._opening is not file:
+            return
+        success, path = get(Get.FROM_USER_MEDIA_PATH)
+        if not success or self._opening is not file:
+            return
+        self._length_waits = True
+        try:
+            loaded = self.load_media(
+                path,
+                record=False,
+                scale_timelines="keep",
+                initial_duration=looking.duration,
+            )
+        finally:
+            self._length_waits = False
+        if not loaded:
+            return
+        settings.set_media_place(
+            looking.document_id, looking.stored, Path(os.path.abspath(path)).as_posix()
+        )
+        # Where the media was found: the file keeps the path it stores (FR-032).
+        file.note_media_found(get(Get.MEDIA_PATH))
+        # As for media found as a file loads, which the undo history starts with.
+        self.reset_undo_manager()
 
     def _once_open(self, file: OpenDocument, reported: float, answers: int) -> None:
         """What TiLiA asks once `file` is open, after its warnings, if any: about the
@@ -231,6 +312,15 @@ class App:
             # (TimeLineAnnotator/project-management#642, a).
             self.sync_document()
             self.reset_undo_manager()
+
+    @staticmethod
+    def _window_to_come() -> bool:
+        """Whether TiLiA's window is still to show, as it is while a file named when
+        TiLiA starts opens. False where there is none, as on the command line."""
+        try:
+            return not get(Get.WINDOW_SHOWN)
+        except NoReplyToRequest:
+            return False
 
     @staticmethod
     def _when_window_shown(callback: Callable[[], None]) -> None:
@@ -604,10 +694,12 @@ class App:
             effective_mode = "prompt"
 
         # Without a length, there is none to scale or crop from: the file takes the
-        # one reported (FR-034).
+        # one reported (FR-034). Nor is anything asked while the length waits for the
+        # file's warnings.
         if (
             self.duration > 0
             and not self.timelines.is_blank
+            and not self._length_waits
             and duration != self.duration
             and effective_mode != "keep"
         ):
@@ -725,7 +817,16 @@ class App:
         ):
             return
 
-        # No place, or one whose file won't load: TiLiA asks.
+        # No place, or one whose file won't load: TiLiA asks. For a file named as
+        # TiLiA starts, once its window has shown, before the file's warnings
+        # (`on_open`): until then the file opens as if the person had declined to
+        # look (TimeLineAnnotator/project-management#708, 2 b).
+        if self._window_to_come():
+            self._media_to_look_for = _MediaToLookFor(
+                document_id, media.stored, duration
+            )
+            post(Post.PLAYER_URL_CHANGED, "")
+            return
         tilia.errors.display(tilia.errors.MEDIA_NOT_FOUND, media.stored)
         confirm = get(Get.FROM_USER_RETRY_MEDIA_PATH)
         if confirm:
@@ -924,6 +1025,15 @@ def _shown_time(component: Mapping[str, Any]) -> list[str]:
     if component.get("time") is not None:
         return [format_media_time(component["time"])]
     return []
+
+
+class _MediaToLookFor(NamedTuple):
+    """The media of a file being opened, which isn't found: the document's id, the
+    path the file stores, and the length it stores."""
+
+    document_id: str
+    stored: str
+    duration: float | None
 
 
 class _OpenBefore:

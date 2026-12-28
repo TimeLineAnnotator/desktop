@@ -144,6 +144,16 @@ def with_lyrics_in_the_middle(content):
     }
 
 
+@pytest.fixture
+def started(qtui):
+    """TiLiA's window, shown, as it is once TiLiA has started: TiLiA says the media
+    of a file named as it starts isn't found only once its window has shown
+    (TimeLineAnnotator/project-management#708, 2 b)."""
+    qtui.main_window.show()
+    yield
+    qtui.main_window.hide()
+
+
 def open_file(path) -> bool:
     """Opens `path`, as the File menu does, declining to look for media or PDFs
     that aren't there, and closing the warnings it opens with."""
@@ -1034,7 +1044,7 @@ class TestAudioWave:
 
     @pytest.mark.parametrize("media", ["", "missing.mp3"], ids=["none", "not found"])
     def test_without_its_media_it_stays_as_the_file_has_it_and_says_nothing(
-        self, qtui, tilia, tls, tilia_errors, tmp_path, media
+        self, qtui, tilia, tls, tilia_errors, tmp_path, media, started
     ):
         path = a_file(tmp_path, self.with_audiowave(True, media))
 
