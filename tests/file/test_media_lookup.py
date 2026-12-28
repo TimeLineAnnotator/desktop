@@ -582,6 +582,8 @@ class TestOtherMediaIsAnUnsavedChange:
                 autosave, "get_autosave_path", side_effect=lambda: next(written)
             ),
             patch.object(autosave, "make_room_for_new_autosave"),
+            # An autosave is written only in the autosaves folder.
+            patch.object(autosave.dirs, "autosaves_path", tmp_path / "autosaves"),
         ):
             saver.auto_save_once()
             assert not saver.needs_auto_save()

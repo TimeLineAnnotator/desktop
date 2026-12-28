@@ -499,6 +499,8 @@ class TestALocalFilesLengthAsItOpens:
         with (
             patch.object(autosave, "get_autosave_path", return_value=autosaved),
             patch.object(autosave, "make_room_for_new_autosave"),
+            # An autosave is written only in the autosaves folder.
+            patch.object(autosave.dirs, "autosaves_path", tmp_path / "autosaves"),
         ):
             autosave.autosave(tilia.file_manager.file.copy_for_writing())
 
