@@ -690,6 +690,34 @@ class TestDurationJitter:
         assert tilia_state.duration == EXAMPLE_MEDIA_DURATION
         self.assert_end_components_untouched(tls)
 
+    @pytest.mark.xfail(
+        strict=True,
+        reason=(
+            "Two causes (TimeLineAnnotator/project-management#711). App."
+            "_keeps_timelines (tilia/app.py) also keeps the timelines, with no"
+            " question, for a report within the tolerance of TiLiA's own length,"
+            " which the report before set: TiLiA takes the new length, and the save"
+            " is refused for the components past it. And a scale starts from"
+            " TiLiA's length, not the stored one: 7.852 / 9.452 takes the marker at"
+            " 9.952 to 8.27, past 7.852, so asking alone wouldn't be enough."
+        ),
+    )
+    def test_a_report_drifting_beyond_the_tolerance_asks_to_scale_or_crop(
+        self, tilia, tilia_state, tls, tmp_path, tilia_errors
+    ):
+        # Within the tolerance of the report before it, but beyond it from the
+        # stored length: TiLiA asks to scale or crop, and stores the new length,
+        # with no component past it (FR-034).
+        reported = EXAMPLE_MEDIA_DURATION - DURATION_JITTER_TOLERANCE - 0.1
+        with Serve(Get.FROM_USER_YES_OR_NO, True) as scale:
+            tilia.set_file_media_duration(reported)
+
+        assert scale.called
+        save_and_reopen(tmp_path)
+        tilia_errors.assert_no_error()
+        assert tilia_state.duration == reported
+        assert max(self.marker_times(tls)) <= reported
+
 
 def hierarchy_bounds(tls):
     return [
