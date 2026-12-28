@@ -553,6 +553,19 @@ class TestOtherMediaIsAnUnsavedChange:
 
         assert not tilia.is_file_modified()
 
+    def test_opening_another_file_cancelled_keeps_it(self, piece, tilia, tmp_path):
+        load_local_media(tmp_path / "take2.mp3")
+        other = tmp_path / "other.tla"
+        tla.write(other, tla.read(EMPTY))
+
+        with Serve(Get.FROM_USER_SHOULD_SAVE_CHANGES, (False, False)) as asked:
+            commands.execute("file.open", other)
+
+        assert asked.called
+        # Cancelled: the file is still open, with its change.
+        assert loaded_media() == tmp_path / "take2.mp3"
+        assert tilia.is_file_modified()
+
     def test_opening_another_file_asks_and_autosaves_it_first(self, piece, tmp_path):
         load_local_media(tmp_path / "take2.mp3")
         other = tmp_path / "other.tla"
