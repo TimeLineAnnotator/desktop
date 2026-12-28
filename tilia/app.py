@@ -6,7 +6,8 @@ import math
 import os
 import re
 import traceback
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -27,6 +28,7 @@ from tilia.timelines.slider.timeline import SliderTimeline
 from tilia.ui import commands
 from tilia.ui.format import format_media_time
 from tilia.ui.strings import SCALE_TIMELINE_PROMPT
+from tilia.ui.windows.kinds import WindowKind
 from tilia.undo_manager import PauseUndoManager
 from tilia.utils import get_tilia_class_string
 from tilia_core import rules, tla
@@ -56,6 +58,7 @@ class App:
         self.should_scale_timelines = "prompt"
         # The check at the end of each action (FR-062, FR-070).
         self.edit_gate = EditGate()
+        self._is_restoring_state = False
         self._setup_timelines()
         self.file_manager.file.timelines_hash = self.get_timelines_state()[1]
         self._setup_requests()
@@ -145,6 +148,7 @@ class App:
         self,
         duration: float,
         scale_timelines: Literal["yes", "no", "prompt", "keep"] | None = None,
+        is_late: bool = False,
     ) -> None:
         if scale_timelines:
             self.should_scale_timelines = scale_timelines
@@ -160,9 +164,26 @@ class App:
         post(
             Post.FILE_MEDIA_DURATION_CHANGED,
             duration,
-            is_confirmation=self._is_duration_confirmation(duration),
+            is_confirmation=self._confirms_file_length(duration, is_late),
         )
-        self.on_media_duration_changed(duration)
+        file = self.file_manager.file
+        changed_timelines = self.on_media_duration_changed(duration)
+        # Unless the system opened another file while TiLiA asked: the length is
+        # then the closed file's, and the undo states are the new one's.
+        if is_late and self.file_manager.file is file:
+            self._update_undo_states_after_late_duration(duration, changed_timelines)
+
+    def _update_undo_states_after_late_duration(
+        self, duration: float, changed_timelines: bool
+    ) -> None:
+        # This duration came after load_media recorded its state, so the states
+        # for this media may hold a stale length. A scale or crop it caused
+        # belongs to the current state: recording it apart would leave a state
+        # with the unscaled components at the real length, and restoring one
+        # would delete any component past the end of the media.
+        self.undo_manager.update_media_length(get(Get.MEDIA_PATH), duration)
+        if changed_timelines:
+            self.undo_manager.replace_current_state(self.get_app_state())
 
     def _is_duration_confirmation(self, duration: float) -> bool:
         """Whether `duration`, reported for the file's own media, is the length the
@@ -176,6 +197,18 @@ class App:
             and stored > 0
             and abs(duration - stored) < tilia.constants.DURATION_JITTER_TOLERANCE
         )
+
+    def _confirms_file_length(self, duration: float, is_late: bool) -> bool:
+        """Whether the file takes `duration` as its own media's length, confirmed,
+        rather than as an edit. Not a report made as a restore reloads a recorded
+        state's media, which needn't be the file's. Nor a late one, YouTube's, which
+        can arrive once an undo or redo is over, unless the player has the file's
+        media: the file's media path is that of the media opened or last saved, and
+        doesn't follow the player. Other reports come as the player loads, before
+        its media path is the new media's, so they aren't compared."""
+        if self._is_restoring_state or not self._is_duration_confirmation(duration):
+            return False
+        return not is_late or get(Get.MEDIA_PATH) == self.file_manager.file.media_path
 
     def _keeps_timelines(self, duration: float) -> bool:
         """Whether `duration`, reported for the file's own media, is within the
@@ -203,6 +236,8 @@ class App:
             success, path = get(Get.FROM_USER_TILIA_FILE_PATH)
             if not success:
                 return False
+        if not self._close_metadata_window():
+            return False
         answers = self._length_answers
         if not self._do_open(Path(path)):
             return False
@@ -212,6 +247,17 @@ class App:
         self._show_problems(file)
         self._when_window_shown(lambda: self._once_open(file, reported, answers))
         return True
+
+    @staticmethod
+    def _close_metadata_window() -> bool:
+        # Before anything is cleared. The window is modal, but on macOS a file
+        # opened from Finder still reaches on_open. With edits not applied the
+        # window asks before it closes; if it stays open, the file isn't
+        # opened, or its Apply would write them into that file.
+        try:
+            return get(Get.WINDOW_CLOSED, WindowKind.MEDIA_METADATA)
+        except NoReplyToRequest:
+            return True  # No windows, as in the CLI.
 
     def _once_open(self, file: OpenDocument, reported: float, answers: int) -> None:
         """What TiLiA asks once `file` is open, after its warnings, if any: about the
@@ -414,12 +460,26 @@ class App:
         return success
 
     def _restore_app_state(self, state: dict) -> None:
-        with PauseUndoManager():
+        with PauseUndoManager(), self._restoring_state():
             self.restore_player_state(
                 state["media_path"], state["media_metadata"].get("media length", 0)
             )
-            self.file_manager.set_media_metadata(state["media_metadata"])
+            # A copy: the file's metadata changes in place (e.g. with the
+            # length of media loaded later), which must not reach the state.
+            self.file_manager.set_media_metadata(dict(state["media_metadata"]))
+            if self.player.is_media_loaded:
+                # The loaded media's length, not the snapshot's, is what the
+                # file must save.
+                self.file_manager.set_media_duration(self.duration)
             self.timelines.restore_state(state["timelines"])
+
+    @contextmanager
+    def _restoring_state(self) -> Iterator[None]:
+        self._is_restoring_state = True
+        try:
+            yield
+        finally:
+            self._is_restoring_state = False
 
     def on_restore_state(self, state: dict) -> None:
         backup = self.get_app_state()
@@ -427,7 +487,9 @@ class App:
             self._restore_app_state(state)
         except Exception:
             self.recover_to_state(backup)
-            tilia.errors.display(tilia.errors.UNDO_FAILED, traceback.format_exc())
+            tilia.errors.display_and_log(
+                tilia.errors.UNDO_FAILED, traceback.format_exc()
+            )
             return
         # Once for each undo or redo step: a single sync over several isn't always
         # exact. The document gets back what it held in `state`, which undo
@@ -589,7 +651,8 @@ class App:
 
         return id
 
-    def on_media_duration_changed(self, duration: float):
+    def on_media_duration_changed(self, duration: float) -> bool:
+        """Returns True if the timelines were scaled or cropped."""
         # "keep" leaves the timelines untouched: they already match this
         # media (e.g. we just opened a file), so a duration report that
         # differs only by jitter — YouTube returns it asynchronously, see
@@ -599,21 +662,28 @@ class App:
         # as a genuine media change instead, falling back to "prompt" for
         # this report only -- should_scale_timelines itself is untouched,
         # so a later, smaller jitter report is still handled as "keep".
+        #
+        # While a state is being restored (undo, redo, recovery), the
+        # snapshot's components replace the live ones right after the
+        # duration is restored, so scaling or cropping the live ones is
+        # pointless, and prompting would ask about a change that never
+        # takes effect.
         effective_mode = self.should_scale_timelines
         if effective_mode == "keep" and not self._keeps_timelines(duration):
             effective_mode = "prompt"
 
+        crop_or_scale = ""
         # Without a length, there is none to scale or crop from: the file takes the
         # one reported (FR-034).
         if (
-            self.duration > 0
+            not self._is_restoring_state
+            and self.duration > 0
             and not self.timelines.is_blank
             and duration != self.duration
             and effective_mode != "keep"
         ):
             self._length_answers += 1
             file = self.file_manager.file
-            crop_or_scale = ""
             if effective_mode == "prompt":
                 scale = self.prompt_scale_timelines(self.duration, duration)
                 if self.file_manager.file is not file:
@@ -621,14 +691,14 @@ class App:
                     # while a dialog is up: the answer was about the file closed,
                     # and the new one's media has given TiLiA its length. Nothing
                     # more is asked about it.
-                    return
+                    return False
                 if scale:
                     crop_or_scale = "scale"
                 elif duration < self.duration:
                     crop = self.prompt_crop_timelines()
                     if self.file_manager.file is not file:
                         # The same, while TiLiA asked to crop.
-                        return
+                        return False
                     crop_or_scale = "crop" if crop else "scale"
             elif effective_mode == "yes":
                 crop_or_scale = "scale"
@@ -643,6 +713,7 @@ class App:
                 self._accept_scale_or_crop()
 
         self.duration = duration
+        return bool(crop_or_scale)
 
     def _accept_scale_or_crop(self) -> None:
         """A scale or a crop to the media's new length, as the person answered,
@@ -758,7 +829,7 @@ class App:
             self.timelines.deserialize_timelines(tla_bridge.state_of(document))
             self._ensure_slider_timeline()
         except Exception:
-            tilia.errors.display(
+            tilia.errors.display_and_log(
                 tilia.errors.LOAD_FILE_ERROR, file.file_path, traceback.format_exc()
             )
             return False
@@ -809,15 +880,24 @@ class App:
         self.edit_gate.accepted = state
 
     def restore_player_state(self, media_path: str, duration: float) -> None:
-        if self.player.media_path == media_path:
-            # Media has not changed. We need to restore
-            # the duration as it was set to 0 while
-            # clearing the app
-            if duration:
-                self.set_file_media_duration(duration)
-            return
+        if self.player.media_path != media_path:
+            # "keep": the restored timelines were recorded against this
+            # media, so a length the player reports later (YouTube does so
+            # asynchronously, after the restore) must not prompt to scale
+            # them unless it really differs.
+            self.load_media(
+                media_path,
+                record=False,
+                scale_timelines="keep",
+                initial_duration=duration,
+            )
 
-        self.load_media(media_path, record=False, initial_duration=duration)
+        # A loaded player reports the media's real length, which wins over
+        # the snapshot's. Only a file without media (or whose media did not
+        # load) takes its duration from the snapshot, no length included: a
+        # length set without media is undone back to none.
+        if duration != self.duration and not self.player.is_media_loaded:
+            self.set_file_media_duration(duration)
 
     def get_timelines_state(self):
         return self.timelines.serialize_timelines()

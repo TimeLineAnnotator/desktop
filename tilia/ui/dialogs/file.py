@@ -62,6 +62,14 @@ def ask_for_path_to_save(
     return _get_return_from_file_dialog(dialog)
 
 
+def ask_for_directory(title: str) -> tuple[bool, str | None]:
+    dialog = QFileDialog()
+    dialog.setWindowTitle(title)
+    dialog.setFileMode(QFileDialog.FileMode.Directory)
+    dialog.setOption(QFileDialog.Option.ShowDirsOnly)
+    return _get_return_from_file_dialog(dialog)
+
+
 def ask_for_path_to_save_tilia_file(initial_filename: str) -> tuple[bool, str | None]:
     return ask_for_path_to_save("Save as", APP_FILE_FILTER, initial_filename)
 

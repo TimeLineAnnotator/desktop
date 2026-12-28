@@ -19,6 +19,7 @@ class Get(Enum):
     # words of the one chosen, or None when none was.
     FROM_USER_CHOICE = auto()
     FROM_USER_COLOR = auto()
+    FROM_USER_DIRECTORY = auto()
     FROM_USER_EXPORT_PATH = auto()
     FROM_USER_FILE_PATH = auto()
     FROM_USER_FLOAT = auto()
@@ -39,6 +40,7 @@ class Get(Enum):
     FROM_USER_UNKNOWN_TIMELINE_KIND_ACTION = auto()
     FROM_USER_YES_OR_NO = auto()
     ID = auto()
+    IS_BUSY = auto()
     IS_FILE_MODIFIED = auto()
     LEFT_MARGIN_X = auto()
     LOOP_TIME = auto()
@@ -50,6 +52,8 @@ class Get(Enum):
     MEDIA_PATH = auto()
     MEDIA_TITLE = auto()
     MEDIA_TYPE = auto()
+    METRIC_END_POSITION = auto()
+    METRIC_INTERVAL = auto()
     METRIC_POSITION = auto()
     PLAYBACK_AREA_WIDTH = auto()
     PLAYER_CLASS = auto()
@@ -71,6 +75,7 @@ class Get(Enum):
     # A function to call once TiLiA's window has shown, after the dialogs waiting for
     # it to show; replies True, or False, without calling it, if the window has shown.
     WHEN_WINDOW_SHOWN = auto()
+    WINDOW_CLOSED = auto()
     WINDOW_GEOMETRY = auto()
     WINDOW_STATE = auto()
     CURRENT_ZOOM = auto()

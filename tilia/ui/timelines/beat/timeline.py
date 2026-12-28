@@ -113,14 +113,19 @@ class BeatTimelineUI(TimelineUI):
         return success
 
     @with_elements
-    def on_set_measure_number(self, elements: list[BeatUI] | None = None):
-        accepted, number = get(
-            Get.FROM_USER_INT,
-            "Change measure number",
-            "Insert measure number",
-            minValue=0,
-        )
-        if not accepted:
+    def on_set_measure_number(
+        self, elements: list[BeatUI] | None = None, number: int | None = None
+    ) -> bool:
+        if number is None:
+            accepted, number = get(
+                Get.FROM_USER_INT,
+                "Change measure number",
+                "Insert measure number",
+                minValue=0,
+            )
+            if not accepted:
+                return False
+        elif number < 0:
             return False
 
         for i in reversed(self._get_measure_indices(elements)):
@@ -164,7 +169,6 @@ class BeatTimelineUI(TimelineUI):
 
         self.timeline_ui: BeatTimelineUI
         component, _ = self.timeline.create_component(ComponentKind.BEAT, time)
-        self.timeline.recalculate_measures()
         return False if component is None else True
 
     @staticmethod
@@ -216,7 +220,7 @@ class BeatTimelineUI(TimelineUI):
 
     def should_display_measure_number(self, beat_ui):
         beat = self.timeline.get_component(beat_ui.id)
-        beat_index = self.timeline.components.index(beat)
+        beat_index = self.timeline.get_beat_index(beat)
         measure_index, _ = self.timeline.get_measure_index(beat_index)
         return self.timeline.should_display_measure_number(measure_index)
 

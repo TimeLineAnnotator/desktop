@@ -24,6 +24,7 @@ import pytest
 from tests.mock import Serve
 from tests.utils import get_blank_file_data
 from tilia.requests import Get
+from tilia.settings import settings
 from tilia.ui import commands
 from tilia_core import tla
 from tilia_core.tla.ids import migrated_id
@@ -163,6 +164,20 @@ def lists_by_measure(timeline: dict) -> dict[str, list[int]]:
     }
 
 
+def height_shown(kind: str, height: int) -> int:
+    """The height TiLiA shows for a timeline stored with `height`. TiLiA wrote 1 for
+    a range or score timeline's before they had a default, which their validator
+    refuses: TiLiA shows the default instead (#895), and stores it only once the
+    height is edited (FR-003). TiLiA 0.7 held 1."""
+    if kind not in ("range", "score") or height >= 10:
+        return height
+    if kind == "score":
+        return settings.get("score_timeline", "default_height")
+    return settings.get("range_timeline", "default_row_height") + settings.get(
+        "range_timeline", "bottom_margin"
+    )
+
+
 def expected_timeline(kind: str, old: dict) -> dict:
     """The attributes of a timeline TiLiA 0.7 showed, as TiLiA holds them. Not a PDF
     timeline's path, which, like the media's, TiLiA looks for on opening (FR-036)."""
@@ -179,6 +194,8 @@ def expected_timeline(kind: str, old: dict) -> dict:
     ):
         if attr in old:
             expected[attr] = old[attr]
+    if "height" in expected:
+        expected["height"] = height_shown(kind, expected["height"])
     if kind == "range":
         expected["rows"] = old["rows"]
     if kind == "beat":

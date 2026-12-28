@@ -91,16 +91,18 @@ def patch_file_dialog(
     Args:
         success: Whether the dialog was successful. If a list, the success value for each iteration.
         selected_files: Files chose by user. If a list of lists, the files for each iteration.
+
+    Yields the mock of `QFileDialog.exec`, to count how often a dialog opened.
     """
 
     if not isinstance(selected_files, list):
         raise ValueError("selected_files must be a list.")
 
     with (
-        patch.object(QFileDialog, "exec", return_value=success),
+        patch.object(QFileDialog, "exec", return_value=success) as exec_mock,
         patch.object(QFileDialog, "selectedFiles", return_value=selected_files),
     ):
-        yield
+        yield exec_mock
 
 
 @contextmanager
@@ -123,8 +125,8 @@ def patch_yes_or_no_dialog(success: bool | list[bool]):
     else:
         raise ValueError("success must be a bool or a list of bools.")
 
-    with patch.object(YesOrNoMessageBox, "exec", side_effect=success):
-        yield
+    with patch.object(YesOrNoMessageBox, "exec", side_effect=success) as exec_:
+        yield exec_
 
 
 @contextmanager

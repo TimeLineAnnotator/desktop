@@ -9,6 +9,7 @@ from colorama import Fore
 
 import tilia.constants
 import tilia.errors
+from tilia.log import logger
 from tilia.media.player.qtplayer import QtPlayer
 from tilia.requests import Get, serve
 from tilia.requests.post import Post, listen, post
@@ -29,6 +30,7 @@ from tilia.ui.cli import (
 )
 from tilia.ui.cli.io import ask_yes_or_no, error, tabulate
 from tilia.ui.cli.player import CLIVideoPlayer, CLIYoutubePlayer
+from tilia.ui.timelines.constants import PLAYBACK_AREA_WIDTH
 
 
 class CLI:
@@ -48,9 +50,18 @@ class CLI:
             self, Post.DISPLAY_ERROR, self.on_request_to_display_error
         )  # ignores error title
         listen(self, Post.APP_EDIT_REFUSED, self.on_edit_refused)
+        # on_request_to_display_error already prints displayed errors to the
+        # console; the logger only needs to write them to the log file.
+        logger.console_shows_displayed_records = False
 
         SERVES = {
             (Get.PLAYER_CLASS, self.get_player_class),
+            # AudioWaveTimeline.refresh() caps its amplitude divisions at the
+            # playback area width. Only QtUI serves this, so without it
+            # `timelines add audiowave` dies on NoReplyToRequest. Report the
+            # same default QtUI starts at, so a timeline built here has the
+            # resolution it would have had in the GUI.
+            (Get.PLAYBACK_AREA_WIDTH, lambda: PLAYBACK_AREA_WIDTH),
             (Get.FROM_USER_YES_OR_NO, on_ask_yes_or_no),
             (Get.FROM_USER_CHOICE, on_ask_choice),
             (Get.FROM_USER_SHOULD_SAVE_CHANGES, on_ask_should_save_changes),
@@ -224,8 +235,8 @@ def _set_verbosity(verbose):
     post(Post.SETTINGS_UPDATED, [*{"dev": {"log_requests", verbose}}])
 
 
-def on_ask_yes_or_no(title: str, prompt: str) -> bool:
-    return ask_yes_or_no(f"{title}: {prompt}")
+def on_ask_yes_or_no(title: str, prompt: str, default: bool = True) -> bool:
+    return ask_yes_or_no(f"{title}: {prompt}", default=default)
 
 
 def on_ask_choice(

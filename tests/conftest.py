@@ -1,23 +1,26 @@
 import copy
 import functools
+import io
+import logging
 import shutil
 import sys
 from pathlib import Path
-from typing import Literal
+from typing import Literal, NamedTuple
 
 import pytest
 from colorama import Fore, Style
-from PySide6.QtCore import QCoreApplication, QEvent
-from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import QCoreApplication, QEvent, QPoint, Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QWidget
 
 import tilia.dirs as dirs_module
 import tilia.log as logging_module
 import tilia.parsers.score.musicxml as musicxml_module
 import tilia.settings as settings_module
 import tilia.utils  # noqa: F401
-from tests import SETTINGS_DIR
+from tests import SETTINGS_DIR, is_in_settings_dir
 from tilia.app import App
-from tilia.boot import setup_logic
+from tilia.boot import set_qt_logging_rules, setup_logic
 from tilia.media.player.base import MediaTimeChangeReason
 from tilia.requests import (
     Get,
@@ -92,6 +95,9 @@ class TiliaState:
 
     def reset(self):
         self.app.on_clear()
+        # set_duration(..., scale_timelines=...) leaves the mode on the app,
+        # and the app is shared by every test in the module.
+        self.app.should_scale_timelines = "prompt"
         self.duration = 100
 
         # Reset the current time at once: a smooth movement started here would
@@ -169,9 +175,25 @@ class TiliaState:
         return get(Get.MEDIA_METADATA)
 
 
+@pytest.fixture(autouse=True)
+def release_mouse_buttons(qapplication):
+    """Releases the mouse buttons that the test left pressed.
+
+    QTest remembers pressed buttons for the whole process and reports them as
+    held in later mouse events, whatever the widget. A graphics view keeps
+    sending clicks to the first item clicked while another button is held, so
+    a button left pressed would break clicks in later tests.
+    """
+    yield
+    widget = QWidget()
+    for button in (Qt.MouseButton.LeftButton, Qt.MouseButton.RightButton):
+        QTest.mouseRelease(widget, button, Qt.KeyboardModifier.NoModifier, QPoint(1, 1))
+
+
 @pytest.fixture(scope="session", autouse=True)
-def qapplication():
+def qapplication(settings_are_throwaway):
     q_application = QApplication(sys.argv)
+    set_qt_logging_rules()  # as boot() does
     yield q_application
 
 
@@ -179,6 +201,35 @@ def qapplication():
 def cli():
     _cli = CLI()
     yield _cli
+    # CLI() switched this off for the process; tests share one process.
+    logging_module.logger.console_shows_displayed_records = True
+
+
+class LogOutput(NamedTuple):
+    console: io.StringIO
+    file: Path
+
+
+@pytest.fixture
+def log_output(tmp_path):
+    """
+    Gives the logger, disabled during tests, its console handler (writing to
+    a StringIO here) and a file handler, and yields both outputs.
+    """
+    logger = logging_module.logger
+    logger.disabled = False
+    logger.setup_console_log()
+    console = io.StringIO()
+    logger.console_handler.setStream(console)
+    path = tmp_path / "tilia.log"
+    file_handler = logging.FileHandler(path, encoding="utf-8")
+    logger.addHandler(file_handler)
+    yield LogOutput(console, path)
+    logger.removeHandler(file_handler)
+    file_handler.close()
+    logger.removeHandler(logger.console_handler)
+    del logger.console_handler
+    logger.disabled = True
 
 
 @pytest.fixture(autouse=True)
@@ -261,8 +312,27 @@ def pytest_unconfigure(config):
     shutil.rmtree(SETTINGS_DIR, ignore_errors=True)
 
 
+@pytest.fixture(scope="session", autouse=True)
+def settings_are_throwaway():
+    """Stop the run if the settings are not in the directory made for it.
+
+    That happens if something imports tilia.settings before tests/__init__.py
+    moves QSettings, a pytest -p plugin for example. The store would then be
+    the developer's own, and restore_settings_after_test clears it.
+    """
+    file_name = settings_module.settings._settings.fileName()
+    if not is_in_settings_dir(file_name):
+        pytest.exit(
+            f"The tests' settings are stored in {file_name!r}, not in {SETTINGS_DIR!r}: "
+            "something imported tilia.settings before tests/__init__.py moved them "
+            "(a -p plugin, say). Stopped before any test could change that store. "
+            "Do not import tilia from plugins or conftest files outside tests/.",
+            returncode=3,
+        )
+
+
 @pytest.fixture(autouse=True)
-def restore_settings_after_test():
+def restore_settings_after_test(settings_are_throwaway):
     """Undo any setting a test writes.
 
     Tests are expected to set the values they depend on explicitly, which only

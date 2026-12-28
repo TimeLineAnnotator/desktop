@@ -1,24 +1,31 @@
-from unittest.mock import MagicMock
+import json
+from pathlib import Path
+from unittest.mock import MagicMock, patch
 
 import pytest
 
 from tests.mock import Serve, patch_yes_or_no_dialog
-from tests.ui.timelines.beat.interact import click_beat_ui
+from tests.ui.timelines.beat.interact import click_beat_ui, set_measure_number
 from tests.ui.timelines.interact import drag_mouse_in_timeline_view
 from tests.utils import (
     get_command_action,
     get_command_names,
+    import_from_csv,
     reloadable,
+    save_and_reopen,
+    save_tilia_to_tmp_path,
     undoable,
 )
-from tilia.requests import Get, Post, post
+from tilia.requests import Get, Post, get, post
 from tilia.settings import settings
 from tilia.timelines.beat.timeline import BeatTimeline
 from tilia.ui import commands
 from tilia.ui.commands import get_qaction
 from tilia.ui.coords import time_x_converter
 from tilia.ui.timelines.beat.context_menu import BeatContextMenu
+from tilia.ui.timelines.beat.element import BeatUI
 from tilia.ui.windows import WindowKind
+from tilia.ui.windows.fill_beat_timeline import FillBeatTimeline
 
 
 def get_displayed_measure_number(beat_ui):
@@ -381,23 +388,35 @@ DUMMY_MEASURE_NUMBER = 11
 
 
 class TestSetMeasureNumber:
-    @staticmethod
-    def _set_measure_number(number=DUMMY_MEASURE_NUMBER):
-        """Assumes there a beat in the measure is selected"""
-        with Serve(Get.FROM_USER_INT, (True, number)):
+    def test_set_measure_number_through_dialog(self, beat_tlui):
+        commands.execute("timeline.beat.add")
+        beat_tlui.select_element(beat_tlui[0])
+        with Serve(Get.FROM_USER_INT, (True, DUMMY_MEASURE_NUMBER)):
             commands.execute("timeline.beat.set_measure_number")
+        assert beat_tlui.timeline.measure_numbers[0] == DUMMY_MEASURE_NUMBER
+
+    def test_cancelling_the_dialog_keeps_the_number(self, beat_tlui):
+        commands.execute("timeline.beat.add")
+        beat_tlui.select_element(beat_tlui[0])
+        with Serve(Get.FROM_USER_INT, (False, DUMMY_MEASURE_NUMBER)):
+            commands.execute("timeline.beat.set_measure_number")
+        assert beat_tlui.timeline.measure_numbers[0] == 1
 
     def test_set_measure_number_single_measure(self, beat_tlui):
         beat_tlui.create_beat(0)
         beat_tlui.select_element(beat_tlui[0])
-        self._set_measure_number()
+        commands.execute(
+            "timeline.beat.set_measure_number", number=DUMMY_MEASURE_NUMBER
+        )
         assert beat_tlui.timeline.measure_numbers[0] == DUMMY_MEASURE_NUMBER
 
     def test_set_measure_number_twice(self, beat_tlui):
         beat_tlui.create_beat(0)
         beat_tlui.select_element(beat_tlui[0])
-        self._set_measure_number()
-        self._set_measure_number(101)
+        commands.execute(
+            "timeline.beat.set_measure_number", number=DUMMY_MEASURE_NUMBER
+        )
+        commands.execute("timeline.beat.set_measure_number", number=101)
         assert beat_tlui.timeline.measure_numbers[0] == 101
 
     def test_set_measure_number_multiple_measures(self, beat_tlui):
@@ -407,7 +426,9 @@ class TestSetMeasureNumber:
             beat_tlui.create_beat(i / 10)
 
         beat_tlui.select_element(beat_tlui[3])
-        self._set_measure_number()
+        commands.execute(
+            "timeline.beat.set_measure_number", number=DUMMY_MEASURE_NUMBER
+        )
 
         assert beat_tlui.timeline.measure_numbers[1] == DUMMY_MEASURE_NUMBER
 
@@ -418,21 +439,27 @@ class TestSetMeasureNumber:
             beat_tlui.create_beat(i / 10)
 
         beat_tlui.select_element(beat_tlui[1])
-        self._set_measure_number()
+        commands.execute(
+            "timeline.beat.set_measure_number", number=DUMMY_MEASURE_NUMBER
+        )
 
         assert beat_tlui.timeline.measure_numbers[0] == DUMMY_MEASURE_NUMBER
 
     def test_undo_set_measure_number(self, beat_tlui):
         commands.execute("timeline.beat.add")
         beat_tlui.select_element(beat_tlui[0])
-        self._set_measure_number()
+        commands.execute(
+            "timeline.beat.set_measure_number", number=DUMMY_MEASURE_NUMBER
+        )
         commands.execute("edit.undo")
         assert beat_tlui.timeline.measure_numbers[0] == 1
 
     def test_redo_set_measure_number(self, beat_tlui):
         commands.execute("timeline.beat.add")
         beat_tlui.select_element(beat_tlui[0])
-        self._set_measure_number()
+        commands.execute(
+            "timeline.beat.set_measure_number", number=DUMMY_MEASURE_NUMBER
+        )
         commands.execute("edit.undo")
         commands.execute("edit.redo")
         assert beat_tlui.timeline.measure_numbers[0] == DUMMY_MEASURE_NUMBER
@@ -440,14 +467,18 @@ class TestSetMeasureNumber:
     def test_reset_measure_number(self, beat_tlui):
         commands.execute("timeline.beat.add")
         beat_tlui.select_element(beat_tlui[0])
-        self._set_measure_number()
+        commands.execute(
+            "timeline.beat.set_measure_number", number=DUMMY_MEASURE_NUMBER
+        )
         commands.execute("timeline.beat.reset_measure_number")
         assert beat_tlui.timeline.measure_numbers[0] == 1
 
     def test_undo_reset_measure_number(self, beat_tlui):
         commands.execute("timeline.beat.add")
         beat_tlui.select_element(beat_tlui[0])
-        self._set_measure_number()
+        commands.execute(
+            "timeline.beat.set_measure_number", number=DUMMY_MEASURE_NUMBER
+        )
         commands.execute("timeline.beat.reset_measure_number")
         commands.execute("edit.undo")
         assert beat_tlui.timeline.measure_numbers[0] == DUMMY_MEASURE_NUMBER
@@ -455,7 +486,9 @@ class TestSetMeasureNumber:
     def test_redo_reset_measure_number(self, beat_tlui):
         commands.execute("timeline.beat.add")
         beat_tlui.select_element(beat_tlui[0])
-        self._set_measure_number()
+        commands.execute(
+            "timeline.beat.set_measure_number", number=DUMMY_MEASURE_NUMBER
+        )
         commands.execute("timeline.beat.reset_measure_number")
         commands.execute("edit.undo")
         commands.execute("edit.redo")
@@ -468,8 +501,12 @@ class TestSetMeasureNumber:
             beat_tlui.create_beat(i)
 
         beat_tlui.select_element(beat_tlui[1])
-        self._set_measure_number()
-        self._set_measure_number()
+        commands.execute(
+            "timeline.beat.set_measure_number", number=DUMMY_MEASURE_NUMBER
+        )
+        commands.execute(
+            "timeline.beat.set_measure_number", number=DUMMY_MEASURE_NUMBER
+        )
         assert get_displayed_measure_number(beat_tlui[1]) == str(DUMMY_MEASURE_NUMBER)
 
         commands.execute("timeline.beat.reset_measure_number")
@@ -486,12 +523,8 @@ class TestSetMeasureNumber:
             commands.execute("timeline.beat.add")
 
         # Forcing measure 6 before measure 2 leaves the list unsorted.
-        beat_tlui.select_element(beat_tlui[5])
-        self._set_measure_number(6)
-        beat_tlui.deselect_all_elements()
-        beat_tlui.select_element(beat_tlui[1])
-        self._set_measure_number(2)
-        beat_tlui.deselect_all_elements()
+        set_measure_number(beat_tlui, 5, 6)
+        set_measure_number(beat_tlui, 1, 2)
 
         for i in range(3, 6):
             beat_tlui.select_element(beat_tlui[i])
@@ -515,7 +548,7 @@ class TestSetMeasureNumber:
 
         beat_tlui.select_element(beat_tlui[0])
 
-        self._set_measure_number(0)
+        commands.execute("timeline.beat.set_measure_number", number=0)
 
         displayed_measure = [get_displayed_measure_number(b) for b in beat_tlui]
         assert displayed_measure == ["", "1", "", "3"]
@@ -527,7 +560,9 @@ class TestSetMeasureNumber:
         beat_tlui.select_element(beat_tlui[0])
 
         with undoable():
-            self._set_measure_number()
+            commands.execute(
+                "timeline.beat.set_measure_number", number=DUMMY_MEASURE_NUMBER
+            )
             assert beat_tlui.timeline.measure_numbers[0] == DUMMY_MEASURE_NUMBER
 
         @reloadable(tmp_path / "file.tla")
@@ -548,7 +583,9 @@ class TestSetMeasureNumber:
         beat_tlui.timeline.recalculate_measures()
 
         beat_tlui.select_element(beat_tlui[3])
-        self._set_measure_number()
+        commands.execute(
+            "timeline.beat.set_measure_number", number=DUMMY_MEASURE_NUMBER
+        )
 
         with undoable():
             commands.execute("timeline.beat.reset_measure_number")
@@ -952,3 +989,133 @@ class TestDragBeatLimits:
         with undoable():
             drag_mouse_in_timeline_view(time_x_converter.get_x_by_time(0) - 200, 0)
             assert beat_tlui[0].get_data("time") == 0
+
+
+class TestDragSelection:
+    def test_drag_does_not_select_beats_passed_over(self, beat_tlui, tilia_state):
+        tilia_state.duration = 100
+        for time in (10, 20, 30):
+            commands.execute("timeline.beat.add", time=time)
+
+        click_beat_ui(beat_tlui[0])
+        # Up and across, over the other beats' bodies.
+        drag_mouse_in_timeline_view(time_x_converter.get_x_by_time(40), 1)
+
+        assert beat_tlui.selected_elements == [beat_tlui[0]]
+
+
+class TestBeatsAreDrawn:
+    """What the user sees of each beat: the length of its line and its label."""
+
+    @pytest.fixture(autouse=True)
+    def label_every_measure(self, beat_tlui):
+        settings.set("beat_timeline", "display_measure_periodicity", 1)
+
+    @staticmethod
+    def add_beats(times):
+        for time in times:
+            commands.execute("timeline.beat.add", time=time)
+
+    @staticmethod
+    def get_line_heights(beat_tlui):
+        return [beat_ui.body.line().y2() for beat_ui in beat_tlui]
+
+    @staticmethod
+    def get_labels(beat_tlui):
+        return [get_displayed_measure_number(beat_ui) for beat_ui in beat_tlui]
+
+    def assert_measures_of_four(self, beat_tlui, beat_count):
+        assert self.get_line_heights(beat_tlui) == [
+            BeatUI.HEIGHT_SHORT if i % 4 else BeatUI.HEIGHT_TALL
+            for i in range(beat_count)
+        ]
+        assert self.get_labels(beat_tlui) == [
+            "" if i % 4 else str(i // 4 + 1) for i in range(beat_count)
+        ]
+
+    def test_after_fill(self, beat_tlui):
+        fill = (beat_tlui.timeline, BeatTimeline.FillMethod.BY_AMOUNT, 10)
+        with patch.object(FillBeatTimeline, "select", return_value=(True, fill)):
+            with undoable():
+                commands.execute("timeline.beat.fill")
+                # Checked before undoable's redo, which redraws every beat.
+                self.assert_measures_of_four(beat_tlui, 10)
+
+    def test_after_csv_import(self, beat_tlui):
+        data = "time\n" + "\n".join(str(i) for i in range(10))
+        with undoable():
+            success, errors = import_from_csv("beat", "time", data)
+            self.assert_measures_of_four(beat_tlui, 10)
+
+        assert success, errors
+
+    def test_after_save_and_reopen(self, beat_tlui, tluis, tmp_path):
+        self.add_beats(range(10))
+
+        save_and_reopen(tmp_path)
+
+        # A file without a slider timeline shows one first (FR-007).
+        self.assert_measures_of_four(
+            tluis.get_timeline_uis_by_type(BeatTimeline)[0], 10
+        )
+
+    def test_after_duplicating_the_timeline(self, beat_tlui, tluis):
+        self.add_beats(range(10))
+
+        with undoable():
+            commands.execute("timeline.duplicate", beat_tlui)
+            self.assert_measures_of_four(tluis[1], 10)
+
+    def test_after_undoing_the_deletion_of_the_timeline(self, beat_tlui, tluis):
+        self.add_beats(range(10))
+
+        commands.execute("timeline.delete", beat_tlui, confirm=False)
+        commands.execute("edit.undo")
+
+        self.assert_measures_of_four(tluis[0], 10)
+
+    def test_after_adding_a_beat_once_a_drag_onto_another_is_refused(
+        self, beat_tlui, tilia_state, tilia_errors
+    ):
+        # With beats 1 px apart, dragging one puts it on its neighbour. Two
+        # beats can't share a time, so the check at the end of the drag
+        # refuses it, and the beats go back where they were (FR-062).
+        tilia_state.set_duration(get(Get.PLAYBACK_AREA_WIDTH), scale_timelines="no")
+        self.add_beats(range(100, 109))
+        click_beat_ui(beat_tlui[4])
+        drag_mouse_in_timeline_view(time_x_converter.get_x_by_time(0), 0)
+        tilia_errors.assert_in_error_message("already a beat")
+        assert [beat_ui.time for beat_ui in beat_tlui] == list(range(100, 109))
+
+        commands.execute("timeline.beat.add", time=200)
+
+        self.assert_measures_of_four(beat_tlui, 10)
+
+    def test_after_adding_a_beat_to_a_file_where_two_share_a_time(
+        self, beat_tlui, tluis, tmp_path
+    ):
+        # Two beats can't share a time on v1, but a file can hold two that do,
+        # which v1 opens as it is (FR-061). Finding the second of them then
+        # takes get_beat_index past its bisect.
+        self.add_beats(range(9))
+        path = Path(save_tilia_to_tmp_path(tmp_path))
+        content = json.loads(path.read_text(encoding="utf-8"))
+        (beats,) = [
+            timeline["components"]
+            for timeline in content["timelines"].values()
+            if timeline["kind"] == BeatTimeline.type_name()
+        ]
+        fifth, sixth = sorted(beats.values(), key=lambda beat: beat["time"])[4:6]
+        sixth["time"] = fifth["time"]
+        path.write_text(json.dumps(content), encoding="utf-8")
+        with (
+            Serve(Get.FROM_USER_SHOULD_SAVE_CHANGES, (True, False)),
+            Serve(Get.FROM_USER_SHOW_PROBLEMS, None),
+        ):
+            assert commands.execute("file.open", path)
+        opened = tluis.get_timeline_uis_by_type(BeatTimeline)[0]
+        assert [beat_ui.time for beat_ui in opened] == [0, 1, 2, 3, 4, 4, 6, 7, 8]
+
+        commands.execute("timeline.beat.add", time=9)
+
+        self.assert_measures_of_four(opened, 10)

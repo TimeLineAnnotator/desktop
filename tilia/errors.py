@@ -1,5 +1,6 @@
 from typing import NamedTuple
 
+from tilia.log import DISPLAYED, logger
 from tilia.requests import Post, post
 
 
@@ -41,7 +42,11 @@ MEDIA_METADATA_IMPORT_JSON_FAILED = Error(
 MEDIA_METADATA_IMPORT_FILE_FAILED = Error("Import media metadata", "File {} not found.")
 MEDIA_METADATA_SET_DATA_FAILED = Error(
     "Set media metadata",
-    "Cannot set media metadata to {}. Media length must be a positive number.",
+    "Cannot set media length to '{}'. It must be a positive number.",
+)
+MEDIA_LENGTH_EMPTY = Error(
+    "Set media metadata",
+    "Media length is empty. It must be a positive number.",
 )
 METADATA_FIELD_INVALID = Error(
     "Invalid metadata field",
@@ -90,6 +95,10 @@ AUDIOWAVE_INVALID_FILE = Error(
 BEAT_DISTRIBUTION_ERROR = Error(
     "Distribute measure", "Cannot distribute beats on last measure."
 )
+SET_HEIGHT_NOT_APPLICABLE = Error(
+    "Cannot set height",
+    "The height of a {} timeline {}.",
+)
 BEAT_PATTERN_ERROR = Error(
     "Insert beat pattern", "Beat pattern must be one or more numbers."
 )
@@ -124,6 +133,10 @@ CLI_CREATE_TIMELINE_WITHOUT_DURATION = Error(
 CLI_ADD_TIMELINE_ARG_NOT_APPLICABLE = Error(
     "Invalid argument",
     "'{}' is not valid for timeline kind '{}'.",
+)
+CLI_ADD_TIMELINE_ARG_REQUIRED = Error(
+    "Missing argument",
+    "'{}' is required for timeline kind '{}'.",
 )
 OPEN_FILE_NOT_FOUND = Error("File not found", "File '{}' not found.")
 OPEN_FILE_INVALID_TLA = Error(
@@ -212,3 +225,15 @@ def problems_message(name: str, count: int) -> str:
 
 def display(error: Error, *args):
     post(Post.DISPLAY_ERROR, error.title, error.message.format(*args))
+
+
+def display_and_log(error: Error, *args) -> None:
+    """
+    Like display(), and also logs the message at ERROR level, so it reaches the
+    log file and the console (unless the UI prints displayed errors there
+    itself, as the CLI does). Use for errors TiLiA recovers from and whose
+    message holds a traceback: the dialog is easy to dismiss, the log is not.
+    """
+    message = error.message.format(*args)
+    logger.error(f"{error.title}: {message}", extra={DISPLAYED: True})
+    post(Post.DISPLAY_ERROR, error.title, message)

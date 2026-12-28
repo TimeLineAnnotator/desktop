@@ -1,6 +1,6 @@
 from typing import Callable
 
-from tilia.requests import Post, listen, stop_listening
+from tilia.requests import Post, listen, post, stop_listening
 
 
 def noop(*_, **__):
@@ -22,6 +22,9 @@ class DragManager:
         self.after_each = after_each
         self.on_release = on_release
         self._setup_requests()
+        # A drag manager is created when the mouse is pressed on something
+        # draggable: that press must not start a selection box.
+        post(Post.ELEMENT_DRAG_ARMED)
 
     def _setup_requests(self):
         self.LISTENS = {
@@ -29,8 +32,8 @@ class DragManager:
             (Post.TIMELINE_VIEW_LEFT_BUTTON_RELEASE, self.on_mouse_release),
         }
 
-        for post, callback in self.LISTENS:
-            listen(self, post, callback)
+        for request, callback in self.LISTENS:
+            listen(self, request, callback)
 
     def on_mouse_drag(self, x: int, _: int):  # ignores the y coordinate
         self.before_each()
@@ -44,8 +47,8 @@ class DragManager:
     def cleanup(self):
         # Unsubscribe without firing on_release — for owners being torn
         # down mid-drag, where the callback would touch a phantom.
-        for post, _ in self.LISTENS:
-            stop_listening(self, post)
+        for request, _ in self.LISTENS:
+            stop_listening(self, request)
 
 
 def minmax(x: int, min_x: int, max_x: int) -> int:

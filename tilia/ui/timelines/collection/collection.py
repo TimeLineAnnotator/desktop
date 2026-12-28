@@ -12,6 +12,7 @@ if TYPE_CHECKING:
 
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtWidgets import (
+    QApplication,
     QGraphicsItem,
     QGraphicsScene,
     QMainWindow,
@@ -23,11 +24,15 @@ from tilia.log import logger
 from tilia.media.player.base import MediaTimeChangeReason
 from tilia.requests import Get, Post, get, listen, post, serve
 from tilia.settings import settings
+from tilia.timelines.audiowave.timeline import AudioWaveTimeline
 from tilia.timelines.base.timeline import Timeline, TimelineFlag
+from tilia.timelines.beat.timeline import BeatTimeline
 from tilia.timelines.component_kinds import ComponentKind
 from tilia.timelines.harmony.timeline import HarmonyTimeline
 from tilia.timelines.hierarchy.timeline import HierarchyTimeline
+from tilia.timelines.marker.timeline import MarkerTimeline
 from tilia.timelines.pdf.timeline import PdfTimeline
+from tilia.timelines.range.timeline import RangeTimeline
 from tilia.timelines.score.timeline import ScoreTimeline
 from tilia.timelines.slider.timeline import SliderTimeline
 from tilia.ui import commands
@@ -55,6 +60,19 @@ from ..selection_box import SelectionBoxQt
 from ..slider.timeline import SliderTimelineUI
 from .scene import TimelineUIsScene
 from .view import TimelineUIsView
+
+# Only these kinds' context menus offer "Set height". For the others, what sets
+# their height, as `timeline.set_height` says when it refuses them.
+HEIGHT_IS_SET = (HierarchyTimeline, AudioWaveTimeline)
+HEIGHT_COMES_FROM = {
+    BeatTimeline: ("beat", "is fixed"),
+    HarmonyTimeline: ("harmony", "is its level height times the levels shown"),
+    MarkerTimeline: ("marker", "comes from the default height in the settings"),
+    PdfTimeline: ("PDF", "is the default height in the settings when it was added"),
+    RangeTimeline: ("range", "comes from its rows"),
+    ScoreTimeline: ("score", "comes from its staves"),
+    SliderTimeline: ("slider", "comes from the default height in the settings"),
+}
 
 
 def command_callback(func, *args, **kwargs):
@@ -127,6 +145,10 @@ class TimelineUIs:
         self.selection_boxes = []
         self.selection_boxes_above = False
         self.selection_boxes_below = True
+        # The view and position of a left click that may start a selection box.
+        # The box is only created once the mouse moves startDragDistance() away
+        # from it, so that a click that jitters doesn't select anything.
+        self.selection_box_press: tuple[TimelineView, int, int] | None = None
 
     def _setup_drag_tracking_vars(self):
         self.is_dragging = False
@@ -274,6 +296,16 @@ class TimelineUIs:
             self.on_zoom_set,
             "Set Zoom Level",
         )
+        commands.register(
+            "view.toggle_hover_guideline",
+            self.on_toggle_hover_guideline,
+            "Show hover &guideline",
+        )
+        hover_guideline_action = commands.get_qaction("view.toggle_hover_guideline")
+        hover_guideline_action.setCheckable(True)
+        hover_guideline_action.setChecked(
+            settings.get("general", "show_hover_guideline")
+        )
 
     def on_timeline_command(
         self,
@@ -322,7 +354,7 @@ class TimelineUIs:
                     callback = getattr(type(tlui), method_name)
                 result.append(callback(tlui, *args, **kwargs))
         except Exception:
-            tilia.errors.display(
+            tilia.errors.display_and_log(
                 tilia.errors.COMMAND_FAILED,
                 f"Timeline command callback '{callback.__name__ if hasattr(callback, '__name__') else callback}'",
                 traceback.format_exc(),
@@ -465,6 +497,8 @@ class TimelineUIs:
             (Post.TIMELINE_VIEW_LEFT_BUTTON_DRAG, self._on_timeline_ui_left_drag),
             (Post.TIMELINE_VIEW_LEFT_BUTTON_RELEASE, self.on_timeline_ui_left_released),
             (Post.TIMELINE_VIEW_RIGHT_CLICK, self._on_timeline_ui_right_click),
+            (Post.TIMELINE_VIEW_HOVER, self.on_timeline_view_hover),
+            (Post.SETTINGS_UPDATED, self.on_settings_updated),
             (Post.SHARED_SHORTCUT_FIRED, self.on_shared_shortcut_fired),
             (Post.TIMELINES_AUTO_SCROLL_UPDATE, self.set_auto_scroll),
             (
@@ -488,6 +522,7 @@ class TimelineUIs:
                 Post.TIMELINE_KEY_PRESS_CTRL_DOWN,
                 functools.partial(self.on_ctrl_arrow_press, "down"),
             ),
+            (Post.ELEMENT_DRAG_ARMED, self.on_element_drag_armed),
             (Post.ELEMENT_DRAG_END, lambda: self.set_is_dragging(False)),
             (Post.ELEMENT_DRAG_START, lambda: self.set_is_dragging(True)),
             (Post.SLIDER_DRAG, self.on_slider_drag),
@@ -818,16 +853,46 @@ class TimelineUIs:
         if modifier == Qt.KeyboardModifier.NoModifier:
             self.deselect_all_elements_in_timeline_uis(excluding=timeline_ui)
 
+        if not self.is_dragging and not double:
+            # Before the timeline handles the click: if it starts dragging an
+            # element, on_element_drag_armed() drops the press.
+            self.selection_box_press = (view, x, y)
+
         self._send_to_top_of_select_order(timeline_ui)
         timeline_ui.on_left_click(item, modifier=modifier, double=double, x=x, y=y)
 
-        if not self.is_dragging and not double:
-            sb = SelectionBoxQt()
-            timeline_ui.scene.addItem(sb)
-            sb.setPos(x, y)
-            self.selection_boxes = [sb]
-            self.next_sbx_boundary_below = view.height()
-            self.next_sbx_boundary_above = 0
+    def on_element_drag_armed(self) -> None:
+        # The mouse was pressed on something draggable, e.g. a handle. The
+        # element's drag starts on the first mouse move, after this collection
+        # handled the move, so a selection box would act on that move.
+        self.selection_box_press = None
+
+    def _start_selection_box(self, x: int, y: int) -> bool:
+        """
+        Starts the selection box at the pending left click, if the mouse has
+        moved far enough from it. Returns whether a selection box was started.
+        """
+        if self.selection_box_press is None:
+            return False
+
+        view, press_x, press_y = self.selection_box_press
+        distance = abs(x - press_x) + abs(y - press_y)  # as QPoint.manhattanLength
+        if distance < QApplication.startDragDistance():
+            return False
+
+        self.selection_box_press = None
+        timeline_ui = self._get_timeline_ui_by_view(view)
+        if timeline_ui is None:
+            # the timeline was deleted since the click
+            return False
+
+        sb = SelectionBoxQt()
+        timeline_ui.scene.addItem(sb)
+        sb.setPos(press_x, press_y)
+        self.selection_boxes = [sb]
+        self.next_sbx_boundary_below = view.height()
+        self.next_sbx_boundary_above = 0
+        return True
 
     def _on_timeline_ui_left_drag(self, x: int, y: int) -> None:
         def create_selection_box_below():
@@ -873,7 +938,10 @@ class TimelineUIs:
             )
             self.selection_boxes.append(new_sb)
 
-        if self.is_dragging or not self.selection_boxes:
+        if self.is_dragging:
+            return
+
+        if not self.selection_boxes and not self._start_selection_box(x, y):
             return
 
         reference_tlui = get(
@@ -913,10 +981,33 @@ class TimelineUIs:
 
             create_selection_box_above()
 
+    def on_toggle_hover_guideline(self, show: bool | None = None) -> None:
+        """Shows or hides the hover guideline. Toggles it when `show` is None."""
+        if show is None:
+            show = not settings.get("general", "show_hover_guideline")
+        settings.set("general", "show_hover_guideline", show)
+        post(Post.SETTINGS_UPDATED, ["general"])
+
+    def on_settings_updated(self, updated_settings: list[str]) -> None:
+        if "general" not in updated_settings:
+            return
+        show = settings.get("general", "show_hover_guideline")
+        commands.get_qaction("view.toggle_hover_guideline").setChecked(show)
+        if not show:
+            self.on_timeline_view_hover(None)
+
+    def on_timeline_view_hover(self, x: int | None) -> None:
+        """Moves the hover guideline of every timeline to `x`; hides it if None."""
+        if not settings.get("general", "show_hover_guideline"):
+            x = None
+        for timeline_ui in self._timeline_uis:
+            timeline_ui.view.set_hover_x(x)
+
     def on_timeline_ui_left_released(self):
         self.clear_selection_boxes()
 
     def clear_selection_boxes(self):
+        self.selection_box_press = None
         for sb in self.selection_boxes.copy():
             sb.scene().removeItem(sb)
             self.selection_boxes.remove(sb)
@@ -1345,6 +1436,16 @@ class TimelineUIs:
     def on_timeline_set_height(
         self, timeline_ui: TimelineUI, height: int | None = None
     ):
+        timeline = timeline_ui.timeline
+        if not isinstance(timeline, HEIGHT_IS_SET):
+            name, comes_from = HEIGHT_COMES_FROM.get(
+                type(timeline), (timeline.type_name().lower(), "can't be set")
+            )
+            tilia.errors.display(
+                tilia.errors.SET_HEIGHT_NOT_APPLICABLE, name, comes_from
+            )
+            return False
+
         if not height:
             accepted, height = get(
                 Get.FROM_USER_INT,
@@ -1468,11 +1569,15 @@ class TimelineUIs:
         return duration * PIXELS_PER_SECOND if duration > 0 else PLAYBACK_AREA_WIDTH
 
     def _on_duration_available(
-        self, duration: float, scale_timelines: str | None = None
+        self,
+        duration: float,
+        scale_timelines: str | None = None,
+        is_late: bool = False,
     ) -> None:
-        # scale_timelines is unused here -- accepted only so this listener's
-        # signature stays compatible with callers of Post.PLAYER_DURATION_AVAILABLE
-        # that pass it (see App.set_file_media_duration, the other listener).
+        # scale_timelines and is_late are unused here -- accepted only so this
+        # listener's signature stays compatible with callers of
+        # Post.PLAYER_DURATION_AVAILABLE that pass them (see
+        # App.set_file_media_duration, the other listener).
         if duration > 0:
             self._apply_zoom(duration * PIXELS_PER_SECOND * get(Get.CURRENT_ZOOM))
 
@@ -1601,7 +1706,7 @@ class TimelineUIs:
     @staticmethod
     def kind_to_timeline():
         return {
-            kind: len([tl for tl in get(Get.TIMELINES) if isinstance(tl, kind)])
+            kind: len(get(Get.TIMELINE_COLLECTION).get_timelines_by_type(kind))
             for kind in Timeline.subclasses()
         }
 

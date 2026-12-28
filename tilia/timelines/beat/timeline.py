@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import itertools
 import math
-from bisect import bisect
+from bisect import bisect, bisect_left
 from collections.abc import Iterator
 from contextlib import contextmanager
 from enum import Enum
@@ -13,6 +13,7 @@ import tilia.errors
 from tilia.requests import Get, LongOperation, Post, get, long_operation, post
 from tilia.settings import settings
 from tilia.timelines.base.component.pointlike import crop_pointlike
+from tilia.timelines.base.metric_position import MetricInterval, MetricPosition
 from tilia.timelines.base.timeline import (
     TC,
     Timeline,
@@ -81,7 +82,7 @@ class BeatTLComponentManager(TimelineComponentManager):
             if self.compute_is_first_in_measure:
                 self.timeline.recalculate_measures()
                 beat.is_first_in_measure = self.timeline.is_first_in_measure(beat)
-                beat_index = self.get_components().index(beat) + 1
+                beat_index = self.timeline.get_beat_index(beat) + 1
                 self.update_is_first_in_measure_of_subsequent_beats(beat_index)
                 measure_index = self.timeline.get_measure_index(beat_index)[0]
                 post(
@@ -102,7 +103,7 @@ class BeatTLComponentManager(TimelineComponentManager):
         return Beat.validate_creation(time, self.beat_times)
 
     def delete_component(self, component: TC) -> None:
-        component_idx = self.get_components().index(component)
+        component_idx = self.timeline.get_beat_index(component)
         super().delete_component(component)
         if self.compute_is_first_in_measure:
             self.update_is_first_in_measure_of_subsequent_beats(component_idx - 1)
@@ -161,15 +162,25 @@ class BeatTLComponentManager(TimelineComponentManager):
         self.timeline.update_metric_fraction_dicts()
 
     def crop(self, length: float) -> None:
-        self.compute_is_first_in_measure = False
-        crop_pointlike(self, length)
-        self.compute_is_first_in_measure = True
+        # As in BeatTimeline.delete_components: recompute once, after every
+        # beat past the end is gone. Otherwise beats_in_measure, measure_numbers
+        # and the metric data keep describing the deleted beats until the next
+        # beat edit, and undo records them so.
+        with self.suppressing_is_first_in_measure() as was_computing:
+            crop_pointlike(self, length)
+        if not was_computing:
+            return
+        self.timeline.recalculate_measures()
+        self.update_is_first_in_measure_of_subsequent_beats(0)
+        post(Post.BEAT_TIMELINE_MEASURE_NUMBER_CHANGE_DONE, self.timeline.id, 0)
 
     def clear(self):
         self.compute_is_first_in_measure = False
         for component in self._components.copy():
             self.delete_component(component)
         self.compute_is_first_in_measure = True
+        # As in BeatTimeline.delete_components: the measures of deleted beats go.
+        self.timeline.recalculate_measures()
 
     def deserialize_components(self, serialized_components: dict[str, dict[str]]):
         # Storing these attributes so we can restore them below.
@@ -255,7 +266,7 @@ class BeatTimeline(Timeline):
 
         self.beat_pattern = beat_pattern or [4]
         self._beats_in_measure = beats_in_measure or []
-        self.measure_numbers = measure_numbers or []
+        self._measure_numbers = measure_numbers or []
         self.measures_to_force_display = measures_to_force_display or []
         self.measure_source = measure_source
 
@@ -277,6 +288,22 @@ class BeatTimeline(Timeline):
         self.recalculate_measures()
         self.component_manager.update_is_first_in_measure_of_subsequent_beats(0)
 
+    @property
+    def measure_numbers(self):
+        return self._measure_numbers
+
+    @measure_numbers.setter
+    def measure_numbers(self, value):
+        self._measure_numbers = value
+        # The beats' metric positions, and the dicts built from them, hold the
+        # numbers. While the lists don't cover the beats yet, as while a state is
+        # restored or a file loaded, setting beats_in_measure rebuilds them.
+        self.clear_cached_metric_positions()
+        if len(value) >= len(self._beats_in_measure) and sum(
+            self._beats_in_measure
+        ) == len(self):
+            self.update_beats_that_start_measures()
+
     def should_display_measure_number(self, measure_index):
         # this is a cheap workaround to deal with pickup measures
         # we should implement a more robust solution
@@ -292,15 +319,29 @@ class BeatTimeline(Timeline):
     def measure_count(self):
         return len(self.beats_in_measure)
 
+    @property
+    def numbers_of_measures(self) -> list[int]:
+        # A hand-edited or buggy file can have more numbers than measures.
+        return self.measure_numbers[: self.measure_count]
+
     def get_time_by_measure(
         self, number: int, fraction: float = 0, is_segment_end: bool = False
     ) -> list[float]:
         """
-        Given the measure index, returns the start time of the measure.
-        If fraction is supplied, returns interpolated time between measure's beats.
+        Returns the times at `fraction` (0 to 1, counted in beats) of each
+        measure numbered `number`: one time per pass through it, in time order.
+        Between two beats, the time is interpolated. A fraction that, rounded to
+        3 decimals, is a beat's (0.333 of three beats) gives that beat's time.
 
-        `is_segment_end` should be set to `True` on the end of any segment-like components.
-        Searches for end points from the previous known beat even if the end point already exists in `metric_fraction_to_time`, since the actual end point might have a non-consecutive measure number to the start point.
+        Fraction 1 gives the next measure's start if that measure is numbered
+        `number + 1`, and no time otherwise. The last beat lasts as long as the
+        gap before it, up to the media's end, and the last measure never ends
+        before that beat.
+
+        `is_segment_end` should be set to `True` on the end of any segment-like
+        components. Fraction 1 then gives where the measure ends, whatever
+        follows it, and fraction 0 also gives where each pass of the measure
+        numbered just below `number` ends.
         """
 
         if not self.measure_count:
@@ -310,88 +351,238 @@ class BeatTimeline(Timeline):
             tilia.errors.display(tilia.errors.INVALID_MEASURE_FRACTION, fraction)
             return []
 
-        metric_fraction = round(number + fraction, 3)
-        keys = list(self.metric_fraction_to_beat_dict.keys())
-
-        # make sure metric_fraction is within available beats
-        if min(keys) > metric_fraction or max(keys) < (
-            metric_fraction // 1 if not is_segment_end else metric_fraction - 1
+        beats = self.components
+        measure_indices = [
+            i for i, n in enumerate(self.numbers_of_measures) if n == number
+        ]
+        times = [
+            time
+            for i in measure_indices
+            if (time := self._get_time_in_measure(beats, i, fraction, is_segment_end))
+            is not None
+        ]
+        if (
+            is_segment_end
+            and measure_indices
+            and round(number + fraction, 3) == round(number, 3)
         ):
-            return []
+            times += self._get_ends_of_measures_before(beats, number)
 
-        idx = bisect(keys, metric_fraction)
-        if idx == 0:
-            return []
-
-        times = []
-        if beats := self.metric_fraction_to_time.get(metric_fraction):
-            # check if the given metric_fraction has already been memoised
-            # if found and is segment-like start, or point-like time, return because a second search will produce duplicates that should not be considered.
-            # if found and idx == 1, given metric_fraction is equal to min metric_position of beats. return because no other times will be found through iteration.
-
-            # otherwise, if the metric_fraction already exists, push idx back by one to do a second search.
-            if idx == 1 or not is_segment_end:
-                return beats
-            if keys[idx - 1] == metric_fraction:
-                idx -= 1
-
-            times.extend(beats)
-
-        starts = self.metric_fraction_to_beat_dict[keys[idx - 1]]
-        start_measure = keys[idx - 1] // 1
-        start_metric_fraction = keys[idx - 1] % 1
-        for start in starts:
-            if next_comp := self.get_next_component(start.id):
-                end_time = next_comp.time
-                end_metric_fraction = (
-                    1.0
-                    if (mp := next_comp.metric_position).measure < start_measure
-                    else (
-                        (mp.beat - 1) / mp.measure_beat_count
-                        + (mp.measure - start_measure)
-                    )
-                )
-            elif start == self.components[-1]:
-                # If getting time for the last component, there is no next component to interpolate with.
-                # So, we interpolate with a projected next measure, assuming the same duration as the last.
-                prev_measure_number = start.metric_position.measure - 1
-                prev_measure_starts = self.get_time_by_measure(prev_measure_number)
-                if not prev_measure_starts:
-                    continue
-                else:
-                    prev_measure_start = prev_measure_starts[0]
-                cur_measure_start = self.get_time_by_measure(
-                    start.metric_position.measure
-                )[0]
-                prev_measure_duration = cur_measure_start - prev_measure_start
-                end_time = cur_measure_start + prev_measure_duration
-                end_metric_fraction = 0
-
-            metric_fraction_diff = (end_metric_fraction - start_metric_fraction) % 1
-
-            # interpolate between beats to get new time
-            new_time = start.time + (metric_fraction - keys[idx - 1]) / (
-                metric_fraction_diff
-                if not isclose(metric_fraction_diff, 0, abs_tol=0.001)
-                else 1
-            ) * (end_time - start.time)
-
-            index = bisect(times, new_time)
-            # if new_time is close to its neighbours, don't add to list. otherwise, insert in sorted order.
-            if not (
-                (index != 0 and isclose(new_time, times[index - 1]))
-                or (index != len(times) and isclose(new_time, times[index]))
-            ):
-                times.insert(index, new_time)
+        times = sorted(times)
+        times = [
+            time
+            for i, time in enumerate(times)
+            if i == 0 or not isclose(time, times[i - 1])
+        ]
 
         if not is_segment_end:
-            # don't memoise if not is_segment_end - interpolated times will contain beat numbers that don't actually exist.
-            self.metric_fraction_to_time[metric_fraction] = times
-            for o in times:
-                self.time_to_metric_fraction[o] = metric_fraction
-            self.__sort_metric_to_time()
+            # get_metric_fraction_by_time interpolates between these times.
+            # Interpolated end times aren't stored: an end point on a downbeat
+            # belongs to the measure before it.
+            metric_fraction = round(number + fraction, 3)
+            for time in times:
+                self.time_to_metric_fraction[time] = metric_fraction
             self.__sort_time_to_metric()
-        return sorted(times)
+        return times
+
+    def _get_time_in_measure(
+        self,
+        beats: list[Beat],
+        measure_index: int,
+        fraction: float,
+        is_segment_end: bool,
+    ) -> float | None:
+        number = self.measure_numbers[measure_index]
+        beat_count = self.beats_in_measure[measure_index]
+        first = self.beats_that_start_measures[measure_index]
+
+        beat = self._get_beat_at_fraction(number, fraction, beat_count)
+        if beat == beat_count:
+            if is_segment_end:
+                return self._get_measure_end(beats, measure_index)
+            next_index = measure_index + 1
+            if (
+                next_index < self.measure_count
+                and self.measure_numbers[next_index] == number + 1
+            ):
+                return beats[first + beat_count].time
+            return None
+        if beat is not None:
+            return beats[first + beat].time
+
+        position = fraction * beat_count
+        k = int(position)  # below beat_count: a fraction this close to 1 is at 1
+        start = beats[first + k].time
+        if k + 1 < beat_count:
+            end = beats[first + k + 1].time
+        else:
+            end = self._get_measure_end(beats, measure_index)
+            if end is None:
+                return None
+        return start + (position - k) * (end - start)
+
+    @staticmethod
+    def _get_beat_at_fraction(
+        number: int, fraction: float, beat_count: int
+    ) -> int | None:
+        """
+        The index in its measure of the beat at `fraction`, `beat_count` for
+        fraction 1, or None between beats. Compared at 3 decimals, so that 0.333
+        is the second of three beats.
+        """
+        target = round(number + fraction, 3)
+        if target == number + 1:
+            return beat_count
+        for k in range(beat_count):
+            if target == round(number + k / beat_count, 3):
+                return k
+        return None
+
+    def _get_measure_end(self, beats: list[Beat], measure_index: int) -> float | None:
+        """
+        The next measure's start. The last measure ends where its last beat does:
+        that beat lasts as long as the gap before it, and stops at the media's
+        end if that comes sooner, but never before the beat itself, so that times
+        never run backwards. A timeline with one beat has no gap to measure it by.
+        """
+        if measure_index + 1 < self.measure_count:
+            return beats[self.beats_that_start_measures[measure_index + 1]].time
+        if len(beats) < 2:
+            return None
+        last_beat = beats[-1].time
+        end = last_beat + (last_beat - beats[-2].time)
+        return max(last_beat, min(end, get(Get.MEDIA_DURATION)))
+
+    def _get_ends_of_measures_before(
+        self, beats: list[Beat], number: int
+    ) -> list[float]:
+        """Where each pass of the measure numbered just below `number` ends."""
+        numbers_below = [n for n in self.numbers_of_measures if n < number]
+        if not numbers_below:
+            return []
+        number_before = max(numbers_below)
+        return [
+            end
+            for i, n in enumerate(self.numbers_of_measures)
+            if n == number_before
+            and (end := self._get_measure_end(beats, i)) is not None
+        ]
+
+    @staticmethod
+    def _get_nearest_index(times: list[float], time: float) -> int:
+        """The index of the time in `times` nearest to `time`, the earlier on ties."""
+        idx = bisect(times, time)
+        if idx == 0:
+            return 0
+        if idx == len(times):
+            return len(times) - 1
+        if abs(time - times[idx - 1]) <= abs(time - times[idx]):
+            return idx - 1
+        return idx
+
+    def get_nearest_beat_index(self, time: float) -> int | None:
+        beats = self.components
+        if not beats:
+            return None
+        return self._get_nearest_index([beat.time for beat in beats], time)
+
+    def get_nearest_beat_end_index(self, time: float) -> int | None:
+        """
+        The number of beats that end at or before the beat boundary nearest to
+        `time`. Boundaries are where beats start plus where the last beat ends,
+        so a time at the media's end counts every beat. A last beat at or past
+        the media's end has no length, so there is no boundary after it.
+        """
+        beats = self.components
+        if not beats:
+            return None
+        times = [beat.time for beat in beats]
+        last_end = self._get_measure_end(beats, self.measure_count - 1)
+        if last_end is None:
+            # A lone beat has no gap to measure it by: it lasts to the media's end.
+            last_end = max(beats[0].time, get(Get.MEDIA_DURATION))
+        if last_end > times[-1]:
+            times.append(last_end)
+        return self._get_nearest_index(times, time)
+
+    def _get_end_of_last_beat(self) -> tuple[int, int, int]:
+        """
+        Measure index, index in measure and beat count of that measure for the
+        point where the last beat ends.
+        """
+        measure_index, index_in_measure = self.get_measure_index(len(self) - 1)
+        beat_count = self.beats_in_measure[measure_index]
+        if measure_index == self.measure_count - 1:
+            # An incomplete last measure, e.g. a lone final downbeat, ends
+            # inside itself rather than at the next measure.
+            beat_count = max(beat_count, self._get_expected_beats_in_last_measure())
+        if index_in_measure + 1 < beat_count:
+            return measure_index, index_in_measure + 1, beat_count
+        return measure_index + 1, 0, beat_count
+
+    def get_end_metric_position(
+        self, time: float, start: float
+    ) -> MetricPosition | None:
+        """
+        The metric position at which a segment from `start` to `time` ends:
+        where the last beat before it ends, not where the next beat starts. They
+        differ when the next beat is a repeat target. A segment ending at a
+        repeat sign after measure 16 then ends at 17.1, just as one ending on the
+        downbeat of measure 17 does, rather than at the measure the repeat jumps
+        back to. A segment too short to reach past the beat boundary nearest
+        its start, including one after the last beat, ends where it starts.
+        """
+        index = self.get_nearest_beat_end_index(time)
+        if index is None:
+            return None
+        beats = self.components
+        start_index = self.get_nearest_beat_index(start)
+        if index <= self.get_nearest_beat_end_index(start):
+            return beats[start_index].metric_position
+
+        previous = beats[index - 1].metric_position
+        if index < len(beats):
+            position = beats[index].metric_position
+            if position.beat > 1 or position.measure > previous.measure:
+                return position
+        else:
+            _, index_in_measure, beat_count = self._get_end_of_last_beat()
+            if index_in_measure:
+                return MetricPosition(
+                    previous.measure, index_in_measure + 1, beat_count
+                )
+        # The end of a measure not followed by one with a higher number.
+        return MetricPosition(previous.measure + 1, 1, previous.measure_beat_count)
+
+    def _get_unfolded_position(self, beat_end_index: int) -> MetricPosition:
+        """
+        The metric position after `beat_end_index` beats, with measures numbered
+        in the order they are played.
+        """
+        if beat_end_index == len(self):
+            measure_index, index_in_measure, beat_count = self._get_end_of_last_beat()
+        else:
+            measure_index, index_in_measure = self.get_measure_index(beat_end_index)
+            beat_count = self.beats_in_measure[measure_index]
+        return MetricPosition(measure_index + 1, index_in_measure + 1, beat_count)
+
+    def get_metric_interval(self, start: float, end: float) -> MetricInterval | None:
+        """
+        The metric length of the segment from `start` to `end`, counted along
+        the beat grid as it is played: from the beat nearest `start` to the beat
+        boundary nearest `end`. A repeated passage counts once for each pass, so
+        the length is never negative, whatever the measure numbers.
+        """
+        start_index = self.get_nearest_beat_index(start)
+        if start_index is None:
+            return None
+        end_index = self.get_nearest_beat_end_index(end)
+        if end_index <= self.get_nearest_beat_end_index(start):
+            # Too short to reach past the boundary nearest its start: empty.
+            end_index = start_index
+        return self._get_unfolded_position(end_index) - self._get_unfolded_position(
+            start_index
+        )
 
     def get_metric_fraction_by_time(self, time: float) -> float:
         if mf := self.time_to_metric_fraction.get(time):
@@ -410,7 +601,7 @@ class BeatTimeline(Timeline):
         ) + metric_fraction[idx - 1]
 
     def is_first_in_measure(self, beat):
-        return self.components.index(beat) in self.beats_that_start_measures_set
+        return self.get_beat_index(beat) in self.beats_that_start_measures_set
 
     def clear_cached_metric_positions(self):
         for beat in self:
@@ -499,6 +690,12 @@ class BeatTimeline(Timeline):
             beats_on_starting_measure=beats_on_starting_measure,
         )
 
+    def _get_expected_beats_in_last_measure(self) -> int:
+        """How many beats the beat pattern gives the last measure."""
+        if not self.beat_pattern:  # possible in a hand-edited file
+            return 0
+        return self.beat_pattern[(self.measure_count % len(self.beat_pattern)) - 1]
+
     def extend_beats_in_measure(self, amount: int) -> None:
         extension = self._get_beats_in_measure_extension(amount)
 
@@ -506,9 +703,8 @@ class BeatTimeline(Timeline):
             self._beats_in_measure += extension
             return
 
-        bp_index = (self.measure_count % len(self.beat_pattern)) - 1
         is_last_measure_complete = (
-            self._beats_in_measure[-1] >= self.beat_pattern[bp_index]
+            self._beats_in_measure[-1] >= self._get_expected_beats_in_last_measure()
         )
 
         if is_last_measure_complete:
@@ -543,7 +739,7 @@ class BeatTimeline(Timeline):
         extra_measure_count = len(self.measure_numbers) - len(self.beats_in_measure)
         if not extra_measure_count:
             return
-        self.measure_numbers = self.measure_numbers[:-extra_measure_count]
+        self._measure_numbers = self._measure_numbers[:-extra_measure_count]
         # measures_to_force_display is not sorted, so every index has to be
         # checked, not just the ones at the end of the list.
         self.measures_to_force_display = [
@@ -599,21 +795,20 @@ class BeatTimeline(Timeline):
         }
 
     def get_measure_index(self, beat_index: int) -> tuple[int, int]:
-        prev_n = 0
-        for measure_index, n in enumerate(self.beats_that_start_measures):
-            if beat_index < n:
-                return measure_index - 1, beat_index - prev_n
-            elif beat_index == n:
-                return measure_index, 0
-            prev_n = n
-
-        if beat_index > n:
-            return measure_index, 1
-        else:
+        btsm = self.beats_that_start_measures
+        idx = bisect(btsm, beat_index) - 1
+        if idx < 0:
             raise ValueError(f'No beat with index "{beat_index}" at {self}.')
+        # Beats past the start of the last measure count on from it.
+        return idx, beat_index - btsm[idx]
 
     def get_beat_index(self, beat: Beat) -> int:
-        return self.components.index(beat)
+        beats = self.component_manager._components
+        index = bisect_left(beats, beat.time, key=lambda b: b.time)
+        if index < len(beats) and beats[index] is beat:
+            return index
+        # Beats can share a time, e.g. after dragging one onto another.
+        return beats.index(beat)
 
     def propagate_measure_number_change(self, start_index: int):
         for j in range(len(self.measure_numbers[start_index + 1 :])):
@@ -673,8 +868,6 @@ class BeatTimeline(Timeline):
     def delete_components(self, components: list[TC]) -> None:
         self._validate_delete_components(components)
 
-        self.clear_cached_metric_positions()
-
         component_manager = self.component_manager
         with component_manager.suppressing_is_first_in_measure() as was_computing:
             for component in list(reversed(components)):
@@ -726,13 +919,14 @@ class BeatTimeline(Timeline):
                 "Timeline has less than two measures. Cannot estimate measure zero duration.",
             )
 
-        measure_one_start = self.get_time_by_measure(1)[0]
-        measure_two_start = self.get_time_by_measure(2)[0]
+        # The first two measures, whatever their numbers: the new measure goes
+        # before the first, and is estimated from how long the first lasts.
+        first_start, second_start = (
+            self[i].time for i in self.beats_that_start_measures[:2]
+        )
 
-        measure_zero_duration = (
-            measure_two_start - measure_one_start
-        ) * fraction_of_measure_one
-        measure_zero_start = measure_one_start - measure_zero_duration
+        measure_zero_duration = (second_start - first_start) * fraction_of_measure_one
+        measure_zero_start = first_start - measure_zero_duration
         if measure_zero_start < 0:
             return (
                 False,

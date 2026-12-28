@@ -12,6 +12,7 @@ from PySide6.QtCore import (
     QKeyCombination,
     QObject,
     Qt,
+    QThread,
     QTimer,
     QUrl,
 )
@@ -69,6 +70,39 @@ from .windows.settings import SettingsWindow
 
 
 class TiliaMainWindow(QMainWindow):
+    # Keys caught by keyPressEvent instead of registered as their commands'
+    # shortcuts. A shortcut for Delete or Enter would also fire in the score
+    # viewer and the inspector, which use those keys themselves; a key reaches
+    # keyPressEvent only if the focused widget didn't use it. Ctrl+C, Ctrl+X and
+    # Ctrl+V are also registered shortcuts, which run first. The shortcuts sheet
+    # (tilia/ui/shortcuts_sheet.py) lists these keys.
+    KEY_COMMANDS: list[tuple[QKeyCombination, str]] = [
+        (
+            QKeyCombination(Qt.KeyboardModifier.ControlModifier, Qt.Key.Key_C),
+            "timeline.component.copy",
+        ),
+        (
+            QKeyCombination(Qt.KeyboardModifier.ControlModifier, Qt.Key.Key_X),
+            "timeline.component.cut",
+        ),
+        (
+            QKeyCombination(Qt.KeyboardModifier.ControlModifier, Qt.Key.Key_V),
+            "timeline.component.paste",
+        ),
+        (
+            QKeyCombination(Qt.KeyboardModifier.NoModifier, Qt.Key.Key_Delete),
+            "timeline.component.delete",
+        ),
+        (
+            QKeyCombination(Qt.KeyboardModifier.NoModifier, Qt.Key.Key_Return),
+            "timeline.element.inspect",
+        ),
+        (
+            QKeyCombination(Qt.KeyboardModifier.NoModifier, Qt.Key.Key_Enter),
+            "timeline.element.inspect",
+        ),
+    ]
+
     def __init__(self):
         QIcon.setThemeSearchPaths([(Path(__file__).parent / "icons").as_posix()])
         QIcon.setThemeName(self._tilia_theme_name())
@@ -100,35 +134,7 @@ class TiliaMainWindow(QMainWindow):
     def keyPressEvent(self, event: QtGui.QKeyEvent) -> None:
         if event is None:
             return
-        # these shortcuts have to be 'captured' manually. I don't know why.
-        key_comb_to_taction = [
-            (
-                QKeyCombination(Qt.KeyboardModifier.ControlModifier, Qt.Key.Key_C),
-                "timeline.component.copy",
-            ),
-            (
-                QKeyCombination(Qt.KeyboardModifier.ControlModifier, Qt.Key.Key_X),
-                "timeline.component.cut",
-            ),
-            (
-                QKeyCombination(Qt.KeyboardModifier.ControlModifier, Qt.Key.Key_V),
-                "timeline.component.paste",
-            ),
-            (
-                QKeyCombination(Qt.KeyboardModifier.NoModifier, Qt.Key.Key_Delete),
-                "timeline.component.delete",
-            ),
-            (
-                QKeyCombination(Qt.KeyboardModifier.NoModifier, Qt.Key.Key_Return),
-                "timeline.element.inspect",
-            ),
-            (
-                QKeyCombination(Qt.KeyboardModifier.NoModifier, Qt.Key.Key_Enter),
-                "timeline.element.inspect",
-            ),
-        ]
-
-        for comb, taction in key_comb_to_taction:
+        for comb, taction in self.KEY_COMMANDS:
             if event.keyCombination() == comb:
                 commands.get_qaction(taction).trigger()
         super().keyPressEvent(event)
@@ -144,6 +150,9 @@ class TiliaMainWindow(QMainWindow):
         )
         if not success:
             return
+
+        # Keep the hover guideline out of the image.
+        post(Post.TIMELINE_VIEW_HOVER, None)
 
         original_zoom = get(Get.CURRENT_ZOOM)
         needs_resize = result != widget.sceneRect().width()
@@ -269,6 +278,8 @@ class QtUI:
                 Get.RIGHT_MARGIN_X,
                 lambda: self.playback_area_width + self.playback_area_margin,
             ),
+            (Get.IS_BUSY, self.is_busy),
+            (Get.WINDOW_CLOSED, self.close_window),
             (Get.WINDOW_GEOMETRY, self.get_window_geometry),
             (Get.WINDOW_STATE, self.get_window_state),
             (Get.PLAYER_CLASS, self.get_player_class),
@@ -283,15 +294,25 @@ class QtUI:
 
     def _setup_commands(self):
         window_commands = [
-            ("window.open.metadata", WindowKind.MEDIA_METADATA, "Metadata"),
-            ("window.open.settings", WindowKind.SETTINGS, "Settings"),
-            ("window.open.manage_timelines", WindowKind.MANAGE_TIMELINES, "Manage"),
-            ("window.open.about", WindowKind.ABOUT, "About"),
+            ("window.open.metadata", WindowKind.MEDIA_METADATA, "Metadata", ""),
+            # Ctrl+, is the usual key for an application's settings (Cmd+, on
+            # macOS). QKeySequence.StandardKey.Preferences has no key on Windows.
+            ("window.open.settings", WindowKind.SETTINGS, "&Settings", "Ctrl+,"),
+            (
+                "window.open.manage_timelines",
+                WindowKind.MANAGE_TIMELINES,
+                "Manage",
+                "",
+            ),
+            ("window.open.about", WindowKind.ABOUT, "About", ""),
         ]
 
-        for command, kind, text in window_commands:
+        for command, kind, text, shortcut in window_commands:
             commands.register(
-                command, functools.partial(self.on_window_open, kind), text
+                command,
+                functools.partial(self.on_window_open, kind),
+                text,
+                shortcut=shortcut,
             )
 
         commands.register(
@@ -553,8 +574,32 @@ class QtUI:
     def on_window_close_done(self, kind: WindowKind):
         self._windows[kind] = None
 
+    def close_window(self, kind: WindowKind) -> bool:
+        """Closes the window of `kind`, if it is open, and returns whether it is
+        closed. It may stay open: the Metadata window, with edits not applied,
+        asks first."""
+        if window := self._windows[kind]:
+            window.close()
+        return not self.is_window_open(kind)
+
     def is_window_open(self, kind: WindowKind):
         return self._windows[kind] is not None
+
+    def is_busy(self) -> bool:
+        """Whether TiLiA is in the middle of something: a dialog is on screen,
+        a long operation is running, or an event loop runs inside the main one
+        (a dialog's, a menu's, or the player's while it waits for media)."""
+        return (
+            self.is_dialog_open()
+            or self._long_op_toolbar.is_running
+            or QThread.currentThread().loopLevel() > 1
+        )
+
+    def is_dialog_open(self) -> bool:
+        """Whether a dialog is on screen. The Metadata window is modal too, but
+        it is one of the windows, not a dialog."""
+        widget = QApplication.activeModalWidget()
+        return widget is not None and widget not in self._windows.values()
 
     def on_timeline_element_inspect(self):
         if not get(Get.TIMELINE_ELEMENTS_SELECTED):

@@ -2,6 +2,7 @@ import pytest
 
 from tests.mock import patch_yes_or_no_dialog
 from tilia.parsers.score.musicxml import notes_from_musicXML
+from tilia.timelines.beat.timeline import BeatTimeline
 from tilia.timelines.component_kinds import ComponentKind
 from tilia.timelines.score.components import Clef
 from tilia.timelines.score.timeline import ScoreTimeline
@@ -384,6 +385,26 @@ class TestMeasureZeroNotInTimeline:
         assert len(clefs) == 1
         assert clefs[0].measure == 0
 
+    def test_user_accepts_measure_zero_import_with_no_measure_2(
+        self, qtui, beat_tl, score_tl, tmp_path
+    ):
+        beat_tl.set_data("beat_pattern", [1])
+        beat_tl.create_beat(1)
+        beat_tl.create_beat(2)
+        beat_tl.create_beat(3)
+        beat_tl.measure_numbers = [1, 3, 4]
+        beat_tl.recalculate_measures()
+
+        with patch_yes_or_no_dialog(True):
+            success, errors = _import_with_patch(score_tl, beat_tl, self.xml, tmp_path)
+
+        assert success
+        assert errors == []
+        # A quarter of the first measure, which lasts 1 s, before its 1 s.
+        assert beat_tl[0].time == 0.75
+        notes = _get_components_by_kind(score_tl, ComponentKind.NOTE)
+        assert [note.start_measure for note in notes] == [0, 1]
+
     def test_user_refuses_measure_zero_import(self, qtui, beat_tl, score_tl, tmp_path):
         beat_tl.set_data("beat_pattern", [1])
         beat_tl.create_beat(1)
@@ -677,6 +698,527 @@ def test_notes_in_a_measure_the_beat_timeline_skips_are_not_imported(
     ]
     bar_lines = _get_components_by_kind(score_tl, ComponentKind.BAR_LINE)
     assert [bar_line.get_data("time") for bar_line in bar_lines] == [1, 2]
+
+
+def test_a_measure_before_a_repeat_ends_with_a_bar_line(score_tl, beat_tl, tmp_path):
+    # Each pass through a measure ends with a bar line, whatever measure
+    # follows it.
+    beat_tl.set_data("beat_pattern", [1])
+    for i in range(4):
+        beat_tl.create_beat(i)
+    beat_tl.measure_numbers = [1, 2, 1, 2]
+    beat_tl.recalculate_measures()
+
+    success, errors = _import_with_patch(
+        score_tl,
+        beat_tl,
+        _score_with_measures(
+            _measure("".join(SCORE_ATTRIBUTES.values())), _measure("")
+        ),
+        tmp_path,
+    )
+
+    assert success
+    assert errors == []
+    bar_lines = _get_components_by_kind(score_tl, ComponentKind.BAR_LINE)
+    assert [bar_line.get_data("time") for bar_line in bar_lines] == [1, 2, 3, 4]
+
+
+def test_the_last_measure_ends_with_a_bar_line(score_tl, beat_tl, tmp_path):
+    # The last beat lasts as long as the gap before it, and the last measure's
+    # notes end there too.
+    beat_tl.set_data("beat_pattern", [1])
+    for i in range(3):
+        beat_tl.create_beat(i)
+    beat_tl.recalculate_measures()
+
+    success, errors = _import_with_patch(
+        score_tl,
+        beat_tl,
+        _score_with_measures(
+            _measure("".join(SCORE_ATTRIBUTES.values())), _measure(""), _measure("")
+        ),
+        tmp_path,
+    )
+
+    assert success
+    assert errors == []
+    notes = _get_components_by_kind(score_tl, ComponentKind.NOTE)
+    assert notes[-1].get_data("end") == 3
+    bar_lines = _get_components_by_kind(score_tl, ComponentKind.BAR_LINE)
+    assert [bar_line.get_data("time") for bar_line in bar_lines] == [1, 2, 3]
+
+
+QUARTER_NOTE = """<note>
+            <pitch><step>C</step><octave>4</octave></pitch>
+            <duration>4</duration>
+            <type>quarter</type>
+        </note>"""
+QUARTER_REST = """<note><rest/><duration>4</duration><type>quarter</type></note>"""
+
+
+def _measure_of_quarters(attributes: str, notes: int = 4, rests: int = 0) -> str:
+    """A measure's contents: its attributes, then that many quarter notes, then
+    that many quarter rests."""
+    return (
+        f"<attributes><divisions>4</divisions>{attributes}</attributes>"
+        + QUARTER_NOTE * notes
+        + QUARTER_REST * rests
+    )
+
+
+def _bar_line_times(score_tl) -> list[float]:
+    bar_lines = _get_components_by_kind(score_tl, ComponentKind.BAR_LINE)
+    return [bar_line.get_data("time") for bar_line in bar_lines]
+
+
+def _note_times(score_tl) -> list[tuple[float, float]]:
+    notes = _get_components_by_kind(score_tl, ComponentKind.NOTE)
+    return [(n.get_data("start"), n.get_data("end")) for n in notes]
+
+
+def _create_beats(beat_tl, times: list[float], beat_pattern: list[int]) -> None:
+    beat_tl.set_data("beat_pattern", beat_pattern)
+    for time in times:
+        beat_tl.create_beat(time)
+    beat_tl.recalculate_measures()
+
+
+class TestLastMeasureEnd:
+    """The last beat lasts as long as the gap before it."""
+
+    @pytest.mark.parametrize("duration", [12, 100])
+    def test_ritardando(self, score_tl, beat_tl, tilia_state, tmp_path, duration):
+        tilia_state.set_duration(duration, scale_timelines="no")
+        _create_beats(beat_tl, [0, 1, 2, 3, 4, 6, 8, 10], [4])
+
+        success, errors = _import_with_patch(
+            score_tl,
+            beat_tl,
+            _score_with_measures(
+                _measure_of_quarters("".join(SCORE_ATTRIBUTES.values())),
+                _measure_of_quarters(""),
+            ),
+            tmp_path,
+        )
+
+        assert success
+        assert errors == []
+        notes = _note_times(score_tl)
+        assert len(notes) == 8
+        assert notes[-1] == (10, 12)
+        assert _bar_line_times(score_tl) == [4, 12]
+
+    def test_last_measure_with_more_beats_than_the_one_before(
+        self, score_tl, beat_tl, tmp_path
+    ):
+        _create_beats(beat_tl, list(range(7)), [3, 4])
+
+        success, errors = _import_with_patch(
+            score_tl,
+            beat_tl,
+            _score_with_measures(
+                _measure_of_quarters("".join(SCORE_ATTRIBUTES.values()), notes=3),
+                _measure_of_quarters(""),
+            ),
+            tmp_path,
+        )
+
+        assert success
+        assert errors == []
+        notes = _note_times(score_tl)
+        assert len(notes) == 7
+        assert notes[-1] == (6, 7)
+        assert _bar_line_times(score_tl) == [3, 7]
+
+    def test_two_beats_tapped_in_a_measure_of_four(self, score_tl, beat_tl, tmp_path):
+        _create_beats(beat_tl, [0, 1, 2, 3, 4, 5], [4])
+
+        success, errors = _import_with_patch(
+            score_tl,
+            beat_tl,
+            _score_with_measures(
+                _measure_of_quarters("".join(SCORE_ATTRIBUTES.values())),
+                _measure_of_quarters(""),
+            ),
+            tmp_path,
+        )
+
+        assert success
+        assert errors == []
+        assert _note_times(score_tl)[-4:] == [(4, 4.5), (4.5, 5), (5, 5.5), (5.5, 6)]
+        assert _bar_line_times(score_tl) == [4, 6]
+
+    def test_steady_last_measure(self, score_tl, beat_tl, tmp_path):
+        _create_beats(beat_tl, list(range(8)), [4])
+
+        success, errors = _import_with_patch(
+            score_tl,
+            beat_tl,
+            _score_with_measures(
+                _measure_of_quarters("".join(SCORE_ATTRIBUTES.values())),
+                _measure_of_quarters(""),
+            ),
+            tmp_path,
+        )
+
+        assert success
+        assert errors == []
+        assert _note_times(score_tl)[-1] == (7, 8)
+        assert _bar_line_times(score_tl) == [4, 8]
+
+    @pytest.mark.parametrize(
+        "duration, last_note, bar_line",
+        [
+            pytest.param(100, (3, 4), 4, id="before the media's end"),
+            pytest.param(3.5, (3, 3.5), 3.5, id="past the media's end"),
+        ],
+    )
+    def test_timeline_with_one_measure_has_an_end(
+        self, score_tl, beat_tl, tilia_state, tmp_path, duration, last_note, bar_line
+    ):
+        tilia_state.set_duration(duration, scale_timelines="no")
+        _create_beats(beat_tl, [0, 1, 2, 3], [4])
+
+        success, errors = _import_with_patch(
+            score_tl,
+            beat_tl,
+            _score_with_measures(
+                _measure_of_quarters("".join(SCORE_ATTRIBUTES.values()))
+            ),
+            tmp_path,
+        )
+
+        assert success
+        assert errors == []
+        notes = _note_times(score_tl)
+        assert len(notes) == 4
+        assert notes[-1] == last_note
+        assert _bar_line_times(score_tl) == [bar_line]
+
+    def test_timeline_with_one_beat_has_nothing_to_measure_by(
+        self, score_tl, beat_tl, tmp_path
+    ):
+        _create_beats(beat_tl, [0], [1])
+
+        success, errors = _import_with_patch(
+            score_tl,
+            beat_tl,
+            _score_with_measures(_measure("".join(SCORE_ATTRIBUTES.values()))),
+            tmp_path,
+        )
+
+        assert success
+        assert errors == []
+        assert _note_times(score_tl) == []
+        assert _bar_line_times(score_tl) == []
+
+
+class TestLastMeasureEndsAtTheMediaEnd:
+    """A last measure's end stops at the media's end."""
+
+    @staticmethod
+    def _create_one_beat_measures(beat_tl, amount: int) -> None:
+        _create_beats(beat_tl, list(range(amount)), [1])
+
+    @staticmethod
+    def _fill_four_beat_measures(beat_tl) -> None:
+        beat_tl.set_data("beat_pattern", [4])
+        beat_tl.fill_with_beats(BeatTimeline.FillMethod.BY_AMOUNT, 16)
+
+    def test_note_running_past_the_media_end_is_cut_there(
+        self, score_tl, beat_tl, tilia_state, tmp_path
+    ):
+        tilia_state.set_duration(2.5, scale_timelines="no")
+        self._create_one_beat_measures(beat_tl, 3)
+
+        success, errors = _import_with_patch(
+            score_tl,
+            beat_tl,
+            _score_with_measures(
+                _measure("".join(SCORE_ATTRIBUTES.values())),
+                _measure(""),
+                _measure(""),
+            ),
+            tmp_path,
+        )
+
+        assert success
+        assert errors == []
+        assert _note_times(score_tl) == [(0, 1), (1, 2), (2, 2.5)]
+        assert _bar_line_times(score_tl) == [1, 2, 2.5]
+
+    def test_time_after_the_last_beat_fits_itself_to_the_media_end(
+        self, score_tl, beat_tl, tilia_state, tmp_path
+    ):
+        tilia_state.set_duration(2.5, scale_timelines="no")
+        self._create_one_beat_measures(beat_tl, 3)
+
+        success, errors = _import_with_patch(
+            score_tl,
+            beat_tl,
+            _score_with_measures(
+                _measure("".join(SCORE_ATTRIBUTES.values())),
+                _measure(""),
+                _measure_of_quarters("", notes=1, rests=3),
+            ),
+            tmp_path,
+        )
+
+        assert success
+        assert errors == []
+        # A quarter of the half second left, not of the second it would last.
+        assert _note_times(score_tl)[-1] == (2, 2.125)
+        assert _bar_line_times(score_tl) == [1, 2, 2.5]
+
+    @pytest.mark.parametrize(
+        "duration",
+        [
+            # The last measure's end computes as 61.300000000000004.
+            61.3,
+            # And as 61.699999999999996, just before the media's end.
+            61.7,
+        ],
+    )
+    def test_rounding_gives_no_error(
+        self, score_tl, beat_tl, tilia_state, tmp_path, duration
+    ):
+        tilia_state.set_duration(duration, scale_timelines="no")
+        self._fill_four_beat_measures(beat_tl)
+
+        success, errors = _import_with_patch(
+            score_tl,
+            beat_tl,
+            _score_with_measures(
+                _measure("".join(SCORE_ATTRIBUTES.values())),
+                _measure(""),
+                _measure(""),
+                _measure_of_quarters("", notes=1, rests=3),
+            ),
+            tmp_path,
+        )
+
+        assert success
+        assert errors == []
+        assert _bar_line_times(score_tl)[-1] == pytest.approx(duration)
+
+    @pytest.mark.parametrize(
+        "duration", [61.7, 300.3, 421.296, 291.974, 100.0, 61.3, 73.1, 19.9]
+    )
+    def test_rounding_loses_no_note(
+        self, score_tl, beat_tl, tilia_state, tmp_path, duration
+    ):
+        tilia_state.set_duration(duration, scale_timelines="no")
+        self._fill_four_beat_measures(beat_tl)
+
+        success, errors = _import_with_patch(
+            score_tl,
+            beat_tl,
+            _score_with_measures(
+                _measure_of_quarters("".join(SCORE_ATTRIBUTES.values())),
+                _measure_of_quarters(""),
+                _measure_of_quarters(""),
+                _measure_of_quarters(""),
+            ),
+            tmp_path,
+        )
+
+        assert success
+        assert errors == []
+        notes = _note_times(score_tl)
+        assert len(notes) == 16
+        assert notes[-1][1] == pytest.approx(duration)
+
+    def test_last_measure_that_ends_before_the_media_end_does_not_change(
+        self, score_tl, beat_tl, tilia_state, tmp_path
+    ):
+        tilia_state.set_duration(10, scale_timelines="no")
+        self._create_one_beat_measures(beat_tl, 3)
+
+        success, errors = _import_with_patch(
+            score_tl,
+            beat_tl,
+            _score_with_measures(
+                _measure("".join(SCORE_ATTRIBUTES.values())),
+                _measure(""),
+                _measure(""),
+            ),
+            tmp_path,
+        )
+
+        assert success
+        assert errors == []
+        assert _note_times(score_tl)[-1] == (2, 3)
+        assert _bar_line_times(score_tl) == [1, 2, 3]
+
+
+class TestLastMeasureNeverEndsBeforeItsLastBeat:
+    """With the media's end at or before the last beat, the last measure ends on
+    that beat. A note left with no length is reported, and so is anything past
+    the media, as any component there is."""
+
+    @staticmethod
+    def _create_beats_and_shorten_the_media(
+        beat_tl, tilia_state, times, beat_pattern, duration
+    ) -> None:
+        tilia_state.set_duration(times[-1], scale_timelines="no")
+        _create_beats(beat_tl, times, beat_pattern)
+        # TiLiA keeps the timeline as it is, within DURATION_JITTER_TOLERANCE.
+        tilia_state.set_duration(duration, scale_timelines="keep")
+
+    def test_a_note_on_a_last_beat_at_the_media_end_is_reported(
+        self, score_tl, beat_tl, tilia_state, tmp_path
+    ):
+        self._create_beats_and_shorten_the_media(
+            beat_tl, tilia_state, [0, 1, 2], [1], 2
+        )
+
+        success, errors = _import_with_patch(
+            score_tl,
+            beat_tl,
+            _score_with_measures(
+                _measure("".join(SCORE_ATTRIBUTES.values())),
+                _measure(""),
+                _measure(""),
+            ),
+            tmp_path,
+        )
+
+        assert success
+        assert errors == [
+            "End time '00:02.0' should be bigger than start time '00:02.0'"
+        ]
+        assert _note_times(score_tl) == [(0, 1), (1, 2)]
+        assert _bar_line_times(score_tl) == [1, 2, 2]
+
+    def test_only_the_note_on_the_last_beat_is_reported(
+        self, score_tl, beat_tl, tilia_state, tmp_path
+    ):
+        self._create_beats_and_shorten_the_media(
+            beat_tl, tilia_state, [0, 1, 2, 3], [4], 3
+        )
+
+        success, errors = _import_with_patch(
+            score_tl,
+            beat_tl,
+            _score_with_measures(
+                _measure_of_quarters("".join(SCORE_ATTRIBUTES.values())),
+            ),
+            tmp_path,
+        )
+
+        assert success
+        assert errors == [
+            "End time '00:03.0' should be bigger than start time '00:03.0'"
+        ]
+        assert _note_times(score_tl) == [(0, 1), (1, 2), (2, 3)]
+        assert _bar_line_times(score_tl) == [3]
+
+    def test_each_note_past_the_last_beat_is_reported(
+        self, score_tl, beat_tl, tilia_state, tmp_path
+    ):
+        # Two beats tapped in a measure of four: the third and fourth quarters
+        # fall on the last beat and past it.
+        self._create_beats_and_shorten_the_media(
+            beat_tl, tilia_state, [0.0, 1.0], [2], 1.0
+        )
+
+        success, errors = _import_with_patch(
+            score_tl,
+            beat_tl,
+            _score_with_measures(
+                _measure_of_quarters("".join(SCORE_ATTRIBUTES.values())),
+            ),
+            tmp_path,
+        )
+
+        assert success
+        assert (
+            errors
+            == ["End time '00:01.0' should be bigger than start time '00:01.0'"] * 2
+        )
+        assert _note_times(score_tl) == [(0, 0.5), (0.5, 1)]
+
+    def test_a_last_beat_past_the_media_end_reports_what_lies_past_it(
+        self, score_tl, beat_tl, tilia_state, tmp_path
+    ):
+        self._create_beats_and_shorten_the_media(
+            beat_tl, tilia_state, [0, 1, 2], [1], 1.5
+        )
+
+        success, errors = _import_with_patch(
+            score_tl,
+            beat_tl,
+            _score_with_measures(
+                _measure("".join(SCORE_ATTRIBUTES.values())),
+                _measure(""),
+                _measure(""),
+            ),
+            tmp_path,
+        )
+
+        assert success
+        assert errors == [
+            "End time '00:02.0' is bigger than media time '00:01.5'",
+            "Time '00:02.0' is bigger than media time '00:01.5'",
+            "Start time '00:02.0' is bigger than media time '00:01.5'",
+            "Time '00:02.0' is bigger than media time '00:01.5'",
+        ]
+        assert _note_times(score_tl) == [(0, 1)]
+        assert _bar_line_times(score_tl) == [1]
+
+    def test_an_end_before_the_start_is_passed_over_for_the_next_end(
+        self, score_tl, beat_tl, tilia_state, tmp_path
+    ):
+        # Fraction 0, as a segment's end, also gives where each pass of the
+        # measure below ends: 1 and 2 here. The note starts at 2, so the end at 1
+        # isn't its own, and only the end at 2 is reported.
+        tilia_state.set_duration(10, scale_timelines="no")
+        beat_tl.set_data("beat_pattern", [1])
+        for time in range(4):
+            beat_tl.create_beat(time)
+        beat_tl.measure_numbers = [1, 1, 2, 3]
+        beat_tl.recalculate_measures()
+
+        success, errors = _import_with_patch(
+            score_tl,
+            beat_tl,
+            _score_with_measures(
+                _measure("".join(SCORE_ATTRIBUTES.values())),
+                _measure("").replace(
+                    "<duration>16</duration>", "<duration>0</duration>"
+                ),
+                _measure(""),
+            ),
+            tmp_path,
+        )
+
+        assert success
+        assert errors == [
+            "End time '00:02.0' should be bigger than start time '00:02.0'"
+        ]
+        assert _note_times(score_tl) == [(0, 1), (1, 2), (3, 4)]
+
+    def test_a_note_that_ends_on_the_last_beat_is_kept(
+        self, score_tl, beat_tl, tilia_state, tmp_path
+    ):
+        self._create_beats_and_shorten_the_media(
+            beat_tl, tilia_state, [0, 1, 2, 3], [2], 3
+        )
+
+        success, errors = _import_with_patch(
+            score_tl,
+            beat_tl,
+            _score_with_measures(
+                _measure_of_quarters("".join(SCORE_ATTRIBUTES.values()), notes=2),
+                _measure_of_quarters("", notes=1, rests=1),
+            ),
+            tmp_path,
+        )
+
+        assert success
+        assert errors == []
+        assert _note_times(score_tl) == [(0, 1), (1, 2), (2, 3)]
 
 
 @pytest.mark.parametrize(

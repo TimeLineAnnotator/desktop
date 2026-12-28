@@ -29,6 +29,31 @@ def test_open(cli, tls, tmp_path):
     assert len(tls) == 2
 
 
+def test_load_error_is_printed_once_and_logged(
+    cli, tilia, tmp_path, capsys, log_output, tilia_errors
+):
+    cli.parse_and_run("timelines add marker --name test")
+    file_path = _save_and_clear(cli, tmp_path)
+    capsys.readouterr()
+
+    with patch.object(
+        tilia.timelines,
+        "deserialize_timelines",
+        side_effect=RuntimeError("intentional test failure"),
+    ):
+        cli.parse_and_run(f'open "{file_path.resolve()}"')
+
+    # The CLI prints the error (in red, on stdout); the logger's console
+    # handler doesn't print it again, but the log file gets it.
+    out, _ = capsys.readouterr()
+    assert Fore.RED + "File '" in out
+    assert "RuntimeError: intentional test failure" in out
+    assert "intentional test failure" not in log_output.console.getvalue()
+    assert "RuntimeError: intentional test failure" in log_output.file.read_text(
+        "utf-8"
+    )
+
+
 def test_open_file_does_not_exist(cli, tilia_errors):
     cli.parse_and_run('open "whatever"')
     tilia_errors.assert_error()

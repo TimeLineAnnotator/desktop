@@ -14,11 +14,12 @@ from tests.mock import (
     patch_yes_no_or_cancel_mb,
     patch_yes_or_no_dialog,
 )
-from tests.utils import load_local_media
+from tests.utils import load_local_media, save_tilia_to_tmp_path
 from tilia.file.file_manager import FileManager
 from tilia.file.media_metadata import MediaMetadata
 from tilia.file.open_document import OpenDocument
 from tilia.requests import Get, Post, get, post
+from tilia.timelines.marker.timeline import MarkerTimeline
 from tilia.ui import commands
 
 
@@ -252,3 +253,116 @@ class TestFileManager:
         assert tilia.file_manager.file.media_metadata[
             "title"
         ] == MediaMetadata.REQUIRED_FIELDS.get("title")
+
+
+HASH_KEYS = {"hash", "components_hash", "timelines_hash"}
+
+
+def find_hash_keys(data, path=()):
+    """Returns the path to every hash key in `data`, at any depth."""
+    found = []
+    if isinstance(data, dict):
+        for key, value in data.items():
+            if key in HASH_KEYS:
+                found.append((*path, key))
+            found += find_hash_keys(value, (*path, key))
+    elif isinstance(data, list):
+        for index, value in enumerate(data):
+            found += find_hash_keys(value, (*path, index))
+    return found
+
+
+class TestHashesAreNotSaved:
+    def test_saved_file_has_no_hashes(self, tilia, marker_tlui, tmp_path):
+        commands.execute("timeline.marker.add")
+        file_path = save_tilia_to_tmp_path(tmp_path)
+
+        with open(file_path, encoding="utf-8") as f:
+            data = json.load(f)
+
+        marker_tl_data = data["timelines"][str(marker_tlui.id)]
+        assert len(marker_tl_data["components"]) == 1
+        assert find_hash_keys(data) == []
+
+    @staticmethod
+    def save_and_reopen_checking_no_hashes(tmp_path):
+        file_path = save_tilia_to_tmp_path(tmp_path)
+        with open(file_path, encoding="utf-8") as f:
+            assert find_hash_keys(json.load(f)) == []
+        post(Post.APP_CLEAR)
+        commands.execute("file.open", path=file_path)
+
+    def test_file_without_hashes_reopens_unmodified(self, tilia, marker_tlui, tmp_path):
+        commands.execute("timeline.marker.add")
+        self.save_and_reopen_checking_no_hashes(tmp_path)
+
+        assert not get(Get.IS_FILE_MODIFIED)
+
+    def test_change_after_reopening_file_without_hashes_is_detected(
+        self, tilia, tls, marker_tlui, tmp_path
+    ):
+        self.save_and_reopen_checking_no_hashes(tmp_path)
+        commands.execute("timeline.marker.add")
+
+        assert get(Get.IS_FILE_MODIFIED)
+
+
+PLUGIN_DATA = {"some_plugin": {"setting": 1}}
+
+
+def save_with_extra_top_level_keys(tmp_path, **keys) -> str:
+    """Saves the current state and adds `keys` to the file's top level.
+
+    The current version never writes keys it doesn't know, so they have to be
+    added by hand to stand in for a file from a newer version or another tool.
+    """
+    file_path = save_tilia_to_tmp_path(tmp_path)
+    with open(file_path, encoding="utf-8") as f:
+        data = json.load(f)
+    data.update(keys)
+    with open(file_path, "w", encoding="utf-8") as f:
+        json.dump(data, f)
+    return file_path
+
+
+class TestUnknownTopLevelKeys:
+    def test_file_opens(self, tilia, tls, marker_tlui, tmp_path):
+        commands.execute("timeline.marker.add")
+        file_path = save_with_extra_top_level_keys(tmp_path, _plugin_data=PLUGIN_DATA)
+        post(Post.APP_CLEAR)
+
+        commands.execute("file.open", path=file_path)
+
+        assert len(tls.get_timelines_by_type(MarkerTimeline)[0]) == 1
+
+    def test_no_message_names_the_keys(
+        self, tilia, marker_tlui, tmp_path, tilia_errors
+    ):
+        # The core keeps them and writes them back (WP3's FR-051a), so nothing
+        # is lost and there is nothing to warn about.
+        file_path = save_with_extra_top_level_keys(
+            tmp_path, _plugin_data=PLUGIN_DATA, other_key=2
+        )
+        post(Post.APP_CLEAR)
+
+        commands.execute("file.open", path=file_path)
+
+        tilia_errors.assert_no_error()
+
+    def test_no_warning_without_unknown_keys(
+        self, tilia, marker_tlui, tmp_path, tilia_errors
+    ):
+        file_path = save_tilia_to_tmp_path(tmp_path)
+        post(Post.APP_CLEAR)
+
+        commands.execute("file.open", path=file_path)
+
+        tilia_errors.assert_no_error()
+
+    def test_file_is_not_modified_after_opening(self, tilia, marker_tlui, tmp_path):
+        file_path = save_with_extra_top_level_keys(tmp_path, _plugin_data=PLUGIN_DATA)
+        post(Post.APP_CLEAR)
+
+        commands.execute("file.open", path=file_path)
+
+        assert not get(Get.IS_FILE_MODIFIED)

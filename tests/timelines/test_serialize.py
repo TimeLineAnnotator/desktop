@@ -1,3 +1,4 @@
+import difflib
 import json
 from pathlib import Path
 
@@ -8,8 +9,9 @@ from tests.utils import (
     save_tilia_to_tmp_path,
     undoable,
 )
-from tilia.requests import Get
+from tilia.requests import Get, get
 from tilia.timelines.component_kinds import ComponentKind
+from tilia.timelines.marker.timeline import MarkerTimeline
 from tilia.timelines.score.components import Clef
 from tilia.timelines.serialize import id_order, serialize_components
 from tilia.ui import commands
@@ -194,6 +196,78 @@ class TestRoundTripDesktopFileDesktop:
         contents = _read_tla(save_path)
         components = contents["timelines"][marker_tlui.id]["components"]
         assert list(components) == sorted(components, key=id_order)
+
+    def test_saved_timelines_dict_is_sorted_by_id_not_ordinal(
+        self, marker_tlui, beat_tlui, tmp_path
+    ):
+        # Reordering timelines must only change their "ordinal" values. If it
+        # also moved whole timeline blocks around the file, version control
+        # would show every line of the moved timeline as changed.
+        commands.execute("timelines.permute_ordinal", marker_tlui, beat_tlui)
+
+        save_path = save_tilia_to_tmp_path(tmp_path, "sorted_timelines")
+
+        timelines = _read_tla(save_path)["timelines"]
+        ordinals = {id: tl["ordinal"] for id, tl in timelines.items()}
+        by_id = sorted(ordinals, key=id_order)
+        assert sorted(ordinals, key=ordinals.get) != by_id, "bad setup"
+        assert list(timelines) == by_id
+
+    def test_reordering_timelines_changes_only_ordinal_lines_in_saved_file(
+        self, marker_tlui, beat_tlui, tmp_path
+    ):
+        commands.execute("timeline.marker.add", time=0)
+        commands.execute("timeline.beat.add", time=5)
+        before = save_tilia_to_tmp_path(tmp_path, "before")
+
+        commands.execute("timelines.permute_ordinal", marker_tlui, beat_tlui)
+        after = save_tilia_to_tmp_path(tmp_path, "after")
+
+        volatile = ('"file_path"', '"ordinal"')
+        diff = difflib.unified_diff(
+            Path(before).read_text("utf-8").splitlines(),
+            Path(after).read_text("utf-8").splitlines(),
+            lineterm="",
+            n=0,
+        )
+        changed = [
+            line
+            for line in diff
+            if line[:1] in "+-"
+            and not line.startswith(("+++", "---"))
+            and not line[1:].strip().startswith(volatile)
+        ]
+        assert changed == []
+
+    def test_reordered_timelines_keep_their_order_after_reopening(
+        self, tls, slider_tlui, marker_tlui, beat_tlui, tmp_path
+    ):
+        # The file lists timelines in id order, so here their ordinals come
+        # out of order.
+        commands.execute("timelines.permute_ordinal", marker_tlui, beat_tlui)
+        order = [(str(tl.id), tl.ordinal) for tl in tls.get_timelines()]
+
+        save_and_reopen(tmp_path)
+
+        assert [(str(tl.id), tl.ordinal) for tl in tls.get_timelines()] == order
+
+    def test_select_order_after_reopening_follows_timeline_order(
+        self, tls, tluis, slider_tlui, tmp_path
+    ):
+        # As when the user creates timelines top to bottom, the last timeline
+        # in the reopened file comes first in select order, whatever their ids.
+        commands.execute("timelines.add.marker", name="first created")
+        commands.execute("timelines.add.marker", name="second created")
+        first, second = (
+            tluis.get_timeline_ui(tl.id)
+            for tl in tls.get_timelines_by_type(MarkerTimeline)
+        )
+        commands.execute("timelines.permute_ordinal", first, second)
+
+        save_and_reopen(tmp_path)
+
+        selected = get(Get.FIRST_TIMELINE_UI_IN_SELECT_ORDER, MarkerTimeline)
+        assert selected.get_data("name") == "first created"
 
     def test_save_open_save_preserves_components_per_timeline(
         self, slider_tlui, marker_tlui, beat_tlui, tmp_path
