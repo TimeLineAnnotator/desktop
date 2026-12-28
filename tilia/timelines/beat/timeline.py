@@ -925,7 +925,15 @@ class BeatTimeline(Timeline):
                 "There is not enough available space before the first measure.",
             )
 
-        self.create_component(ComponentKind.BEAT, measure_zero_start)
+        beat, _ = self.create_component(ComponentKind.BEAT, measure_zero_start)
+        if beat is None:
+            # Only a beat already there refuses it: the first measure's, as
+            # measure zero would last no time at all.
+            return (
+                False,
+                "Measure zero would have no length: it would start where the"
+                " first measure starts.",
+            )
 
         self.set_measure_number(0, 0)
         self.set_beat_amount_in_measure(0, 1)

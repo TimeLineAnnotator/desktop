@@ -2,6 +2,7 @@ from unittest.mock import patch
 
 import pytest
 
+from tests.constants import MEASURE_ZERO_OF_NO_LENGTH
 from tests.mock import ServeSequence
 from tests.ui.timelines.beat.interact import set_measure_number
 from tests.utils import import_from_csv, load_youtube_media, undoable
@@ -898,6 +899,20 @@ class TestAddMeasureZero:
 
         assert not success
         assert len(beat_tl) == 6
+
+    def test_measure_zero_of_no_length_is_refused(self, tls):
+        # Its beat would be the first measure's: the creation is refused, and
+        # the timeline is left as it was.
+        beat_tl = load_beat_timeline(tls, [4, 4, 4, 4], [1, 2, 3, 4])
+
+        success, reason = beat_tl.add_measure_zero(0)
+
+        assert not success
+        assert reason == MEASURE_ZERO_OF_NO_LENGTH
+        assert [beat.time for beat in beat_tl] == list(range(1, 17))
+        assert beat_tl.beats_in_measure == [4, 4, 4, 4]
+        assert beat_tl.measure_numbers == [1, 2, 3, 4]
+        assert beat_tl.measures_to_force_display == []
 
 
 class TestMetricPositionInLastMeasure:
