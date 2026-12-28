@@ -393,7 +393,9 @@ class TestDrag:
         dragged, passed_over = marker_tlui[0], marker_tlui[1]
 
         click_marker_ui(dragged)
-        drag_mouse_in_timeline_view(*get_marker_ui_center(passed_over))
+        # Over the other marker, not dropped there: two markers can't share a
+        # time, which the check at the end of the drag would refuse (FR-062).
+        drag_mouse_in_timeline_view(*get_marker_ui_center(passed_over), release=False)
         drag_mouse_in_timeline_view(time_x_converter.get_x_by_time(30), 0)
 
         assert marker_tlui.selected_elements == [dragged]

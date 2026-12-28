@@ -1,3 +1,5 @@
+import json
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -11,6 +13,7 @@ from tests.utils import (
     import_from_csv,
     reloadable,
     save_and_reopen,
+    save_tilia_to_tmp_path,
     undoable,
 )
 from tilia.requests import Get, Post, get, post
@@ -1051,7 +1054,10 @@ class TestBeatsAreDrawn:
 
         save_and_reopen(tmp_path)
 
-        self.assert_measures_of_four(tluis[0], 10)
+        # A file without a slider timeline shows one first (FR-007).
+        self.assert_measures_of_four(
+            tluis.get_timeline_uis_by_type(BeatTimeline)[0], 10
+        )
 
     def test_after_duplicating_the_timeline(self, beat_tlui, tluis):
         self.add_beats(range(10))
@@ -1068,15 +1074,48 @@ class TestBeatsAreDrawn:
 
         self.assert_measures_of_four(tluis[0], 10)
 
-    def test_after_adding_a_beat_when_two_share_a_time(self, beat_tlui, tilia_state):
-        # With beats 1 px apart, dragging one puts it on its neighbour.
+    def test_after_adding_a_beat_once_a_drag_onto_another_is_refused(
+        self, beat_tlui, tilia_state, tilia_errors
+    ):
+        # With beats 1 px apart, dragging one puts it on its neighbour. Two
+        # beats can't share a time, so the check at the end of the drag
+        # refuses it, and the beats go back where they were (FR-062).
         tilia_state.set_duration(get(Get.PLAYBACK_AREA_WIDTH), scale_timelines="no")
         self.add_beats(range(100, 109))
         click_beat_ui(beat_tlui[4])
         drag_mouse_in_timeline_view(time_x_converter.get_x_by_time(0), 0)
-        assert beat_tlui[4].time == beat_tlui[5].time
+        tilia_errors.assert_in_error_message("already a beat")
+        assert [beat_ui.time for beat_ui in beat_tlui] == list(range(100, 109))
 
-        # Not undoable: restoring the state drops one of the two beats.
         commands.execute("timeline.beat.add", time=200)
 
         self.assert_measures_of_four(beat_tlui, 10)
+
+    def test_after_adding_a_beat_to_a_file_where_two_share_a_time(
+        self, beat_tlui, tluis, tmp_path
+    ):
+        # Two beats can't share a time on v1, but a file can hold two that do,
+        # which v1 opens as it is (FR-061). Finding the second of them then
+        # takes get_beat_index past its bisect.
+        self.add_beats(range(9))
+        path = Path(save_tilia_to_tmp_path(tmp_path))
+        content = json.loads(path.read_text(encoding="utf-8"))
+        (beats,) = [
+            timeline["components"]
+            for timeline in content["timelines"].values()
+            if timeline["kind"] == BeatTimeline.type_name()
+        ]
+        fifth, sixth = sorted(beats.values(), key=lambda beat: beat["time"])[4:6]
+        sixth["time"] = fifth["time"]
+        path.write_text(json.dumps(content), encoding="utf-8")
+        with (
+            Serve(Get.FROM_USER_SHOULD_SAVE_CHANGES, (True, False)),
+            Serve(Get.FROM_USER_SHOW_PROBLEMS, None),
+        ):
+            assert commands.execute("file.open", path)
+        opened = tluis.get_timeline_uis_by_type(BeatTimeline)[0]
+        assert [beat_ui.time for beat_ui in opened] == [0, 1, 2, 3, 4, 4, 6, 7, 8]
+
+        commands.execute("timeline.beat.add", time=9)
+
+        self.assert_measures_of_four(opened, 10)

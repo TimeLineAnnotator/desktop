@@ -599,8 +599,22 @@ class TestInspectorTimes:
         yield
         post(Post.WINDOW_CLOSE, WindowKind.INSPECT)
 
-    def test_a_start_before_zero_is_shown_with_a_minus_sign(self, qtui, tlui):
-        commands.execute("timeline.hierarchy.add", start=-0.5, end=2, level=1)
+    def test_a_start_before_zero_is_shown_with_a_minus_sign(
+        self, qtui, tlui, tluis, tmp_path
+    ):
+        # TiLiA doesn't make one: the check at the end of each action refuses it
+        # (FR-062). A file can hold one, which TiLiA opens as it is, with a
+        # warning (FR-061).
+        commands.execute("timeline.hierarchy.add", start=0, end=2, level=1)
+        path = Path(save_tilia_to_tmp_path(tmp_path))
+        content = json.loads(path.read_text(encoding="utf-8"))
+        hierarchy = content["timelines"][tlui.id]["components"][tlui[0].id]
+        hierarchy["start"] = -0.5
+        hierarchy.pop("pre_start", None)  # it follows the start
+        path.write_text(json.dumps(content), encoding="utf-8")
+        with Serve(Get.FROM_USER_SHOW_PROBLEMS, None):
+            commands.execute("file.open", path=path)
+        tlui = tluis.get_timeline_uis_by_type(HierarchyTimeline)[0]
         hui = tlui[0]
         assert hui.get_data("start") == -0.5
         tlui.select_element(hui)
