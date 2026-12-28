@@ -716,7 +716,10 @@ class TestUndoWithMismatchedMediaDuration:
     # the file is still loading, before any timeline exists. Opening used to
     # keep the stored length in the metadata, so undo restored it through the
     # scale/crop prompt, rescaling the live components right before the
-    # snapshot replaced them, which scrambled hierarchy boundaries.
+    # snapshot replaced them, which scrambled hierarchy boundaries. The file
+    # keeps its stored length until TiLiA asks to scale or crop, once its
+    # window has shown, which it hasn't here (FR-034): a restore never scales
+    # or crops.
     REPORTED_DURATION = EXAMPLE_MEDIA_DURATION - DURATION_JITTER_TOLERANCE - 1
 
     @pytest.fixture(autouse=True)
@@ -739,11 +742,6 @@ class TestUndoWithMismatchedMediaDuration:
             save_and_reopen(tmp_path)
 
         assert tilia_state.duration == self.REPORTED_DURATION
-
-    def test_opening_stores_loaded_media_length(self, tilia):
-        assert get(Get.MEDIA_METADATA)["media length"] == self.REPORTED_DURATION
-        # Not an edit: the same media is still loaded on the next open.
-        assert not tilia.is_file_modified()
 
     def test_undo_and_redo_do_not_prompt_to_scale(self):
         commands.execute("timeline.hierarchy.add", start=4, end=6, level=1)
