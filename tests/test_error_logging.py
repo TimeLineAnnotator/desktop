@@ -73,13 +73,23 @@ class TestRecoveredErrorsAreLogged:
 
     def test_undo_failed(self, tilia, qtui, tilia_errors, logged_errors):
         commands.execute("timelines.add.marker", name="test")
-        # Records a state that raises when undo restores it.
-        with patch.object(tilia, "get_app_state", return_value={}):
-            commands.execute("timeline.marker.add")
+        commands.execute("timeline.marker.add")
         commands.execute("media.seek", 10)
         commands.execute("timeline.marker.add")
+        restore_state = tilia.timelines.restore_state
+        restores = []
 
-        commands.execute("edit.undo")
+        def fail_the_first_time(*args, **kwargs):
+            # The undo fails, and the recovery after it, which restores the
+            # state before the undo, doesn't. Every state recorded is a whole
+            # one: the check at the end of each action reads it.
+            restores.append(args)
+            if len(restores) == 1:
+                fail()
+            restore_state(*args, **kwargs)
+
+        with patch.object(tilia.timelines, "restore_state", fail_the_first_time):
+            commands.execute("edit.undo")
 
         tilia_errors.assert_in_error_title("Undo failed")
         logged = logged_messages(logged_errors)

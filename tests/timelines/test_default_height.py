@@ -8,13 +8,13 @@ from pathlib import Path
 import pytest
 
 from tests.utils import undoable
-from tilia.file.file_manager import open_tla
-from tilia.file.migration import normalize_kind_string
+from tilia.file import tla_bridge
 from tilia.requests import Post, post
 from tilia.settings import settings
 from tilia.timelines.range.timeline import RangeTimeline
 from tilia.timelines.score.timeline import ScoreTimeline
 from tilia.ui import commands
+from tilia_core import tla
 
 
 def _default_height(kind):
@@ -95,15 +95,13 @@ OLD_FILE = Path(__file__).parents[2] / "packages/tilia-core/tests/tla/old/0.5.15
 def test_a_score_timeline_saved_by_0_5_15_gets_the_default_height(tls, tluis):
     stored = OLD_FILE.read_bytes()
 
-    # TiLiA's reader and migration, as on opening the file. Only the score
-    # timeline is loaded: the file's harmony has a display mode, "chord", that
-    # TiLiA no longer shows.
-    success, file, _ = open_tla(OLD_FILE)
-    assert success
+    # The core's reader, which migrates the file, and the state TiLiA builds
+    # timelines from, as on opening it. Only the score timeline is loaded.
+    timelines = tla_bridge.state_of(tla.read(OLD_FILE))
     score_id, data = next(
         (id, data)
-        for id, data in file.timelines.items()
-        if normalize_kind_string(data["kind"]) == ScoreTimeline.type_name()
+        for id, data in timelines.items()
+        if data["kind"] == ScoreTimeline.type_name()
     )
     assert data["height"] == 1
     tls.deserialize_timelines({score_id: data})

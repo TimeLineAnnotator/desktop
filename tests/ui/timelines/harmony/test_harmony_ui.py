@@ -754,8 +754,9 @@ class TestChordDisplayModeInFile:
             )
         )
 
+        # In the current format, "letter" is the default, which isn't written.
         assert [
-            component["display_mode"]
+            component.get("display_mode", "letter")
             for timeline in saved["timelines"].values()
             for component in timeline.get("components", {}).values()
             if component["kind"] == "HARMONY"

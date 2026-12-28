@@ -197,7 +197,7 @@ class TestRoundTripDesktopFileDesktop:
         components = contents["timelines"][marker_tlui.id]["components"]
         assert list(components) == sorted(components, key=id_order)
 
-    def test_saved_timelines_dict_is_sorted_by_integer_id_not_ordinal(
+    def test_saved_timelines_dict_is_sorted_by_id_not_ordinal(
         self, marker_tlui, beat_tlui, tmp_path
     ):
         # Reordering timelines must only change their "ordinal" values. If it
@@ -208,10 +208,10 @@ class TestRoundTripDesktopFileDesktop:
         save_path = save_tilia_to_tmp_path(tmp_path, "sorted_timelines")
 
         timelines = _read_tla(save_path)["timelines"]
-        ordinals = {int(k): tl["ordinal"] for k, tl in timelines.items()}
-        assert sorted(ordinals, key=ordinals.get) != sorted(ordinals), "bad setup"
-        keys_as_ints = [int(k) for k in timelines.keys()]
-        assert keys_as_ints == sorted(keys_as_ints)
+        ordinals = {id: tl["ordinal"] for id, tl in timelines.items()}
+        by_id = sorted(ordinals, key=id_order)
+        assert sorted(ordinals, key=ordinals.get) != by_id, "bad setup"
+        assert list(timelines) == by_id
 
     def test_reordering_timelines_changes_only_ordinal_lines_in_saved_file(
         self, marker_tlui, beat_tlui, tmp_path

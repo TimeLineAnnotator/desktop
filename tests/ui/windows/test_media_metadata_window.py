@@ -24,9 +24,10 @@ from PySide6.QtWidgets import (
     QPushButton,
 )
 
+import tilia.errors
 from tests.constants import EXAMPLE_MEDIA_DURATION, EXAMPLE_MEDIA_PATH
 from tests.mock import Serve, patch_yes_or_no_dialog
-from tests.utils import save_tilia_to_tmp_path
+from tests.utils import get_blank_file_data, save_tilia_to_tmp_path
 from tilia.boot import PendingFileOpen, TiliaApplication
 from tilia.media.player import QtAudioPlayer
 from tilia.requests import Get, Post, get, post
@@ -853,21 +854,33 @@ class TestEnterOnTheQuestions:
 
 
 def open_file_with(tmp_path, values):
-    """Saves a file, then opens it with `values` in its metadata, as a script may
-    write them: TiLiA itself writes text."""
-    path = save_tilia_to_tmp_path(tmp_path, "made-by-a-script")
-    with open(path, encoding="utf-8") as file:
-        data = json.load(file)
-    data["media_metadata"].update(values)
-    with open(path, "w", encoding="utf-8") as file:
-        json.dump(data, file)
-    commands.execute("file.open", path)
+    """Opens a file in TiLiA 0.7's format with `values` in its metadata, as a
+    script may write them: TiLiA itself writes text. A file in the current format
+    that holds anything else there isn't opened, so a value that isn't text comes
+    from an older file, which the migration to the current format writes as text."""
+    data = get_blank_file_data()
+    data["version"] = "0.7.0"
+    data["media_metadata"].update({"media length": 100, **values})
+    path = tmp_path / "made-by-a-script.tla"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    with (
+        Serve(Get.FROM_USER_SHOULD_SAVE_CHANGES, (True, False)),
+        Serve(Get.FROM_USER_SHOW_PROBLEMS, None),
+    ):
+        assert commands.execute("file.open", path)
     return path
+
+
+def save():
+    """Saves the file open. The first save over a file in an older format asks
+    first (FR-006): Save."""
+    with Serve(Get.FROM_USER_CHOICE, tilia.errors.SAVE):
+        commands.execute("file.save")
 
 
 def saved_metadata(path):
     with open(path, encoding="utf-8") as file:
-        return json.load(file)["media_metadata"]
+        return json.load(file)["metadata"]
 
 
 def file_bytes(path):
@@ -889,7 +902,7 @@ def open_window(qtui):
 
 
 # A value that isn't text, as a file made by a script may hold, and its text, as
-# the migration to the next file format writes it.
+# the migration to the current file format writes it.
 VALUES_NOT_TEXT = [
     pytest.param(1990, "1990", id="integer"),
     pytest.param(19.5, "19.5", id="decimal"),
@@ -903,9 +916,10 @@ VALUES_NOT_TEXT = [
 
 
 class TestAValueThatIsNotText:
-    """A value that isn't text, such as the number 1990, isn't an edit: its box
-    shows its text, and nothing is asked until it is typed over. The first Apply
-    that sets a field stores it as text, as the box shows it."""
+    """A value that isn't text, such as the number 1990, in a file made by a
+    script for TiLiA 0.7, opens as the text the migration to the current format
+    writes, which is the text its box shows. It isn't an edit: nothing is asked
+    until it is typed over, and the file keeps that text."""
 
     @pytest.mark.parametrize("value, shown", VALUES_NOT_TEXT)
     def test_opening_and_closing_asks_nothing(
@@ -920,8 +934,8 @@ class TestAValueThatIsNotText:
 
         assert asked == []
         assert not qtui.is_window_open(WindowKind.MEDIA_METADATA)
-        # Kept as it is: nothing was applied.
-        assert repr(tilia_state.metadata["composer"]) == repr(value)
+        # As the migration wrote it: nothing was applied.
+        assert tilia_state.metadata["composer"] == shown
 
     @pytest.mark.parametrize("add", ["custom", None], ids=["ok", "cancel"])
     @pytest.mark.parametrize("value, shown", VALUES_NOT_TEXT)
@@ -935,7 +949,7 @@ class TestAValueThatIsNotText:
             edit_fields(window, add=add)
 
         assert asked == []
-        assert repr(tilia_state.metadata["composer"]) == repr(value)
+        assert tilia_state.metadata["composer"] == shown
         assert window.metadata["composer"].text() == shown
         assert ("custom" in tilia_state.metadata) == (add is not None)
 
@@ -962,7 +976,7 @@ class TestAValueThatIsNotText:
             window.close()
         assert asked == []
 
-        commands.execute("file.save")
+        save()
         metadata = saved_metadata(path)
         assert metadata["composer"] == shown
         assert metadata["year"] == shown
@@ -993,11 +1007,11 @@ class TestAValueThatIsNotText:
 
         button(window, "Apply").click()
 
-        assert repr(tilia_state.metadata["composer"]) == repr(value)
+        assert tilia_state.metadata["composer"] == shown
         assert not tilia.is_file_modified()
         window.close()
-        commands.execute("file.save")
-        assert repr(saved_metadata(path)["composer"]) == repr(value)
+        save()
+        assert saved_metadata(path)["composer"] == shown
 
     @pytest.mark.parametrize("value, shown", VALUES_NOT_TEXT)
     def test_an_apply_of_the_length_alone_keeps_it(
@@ -1011,14 +1025,14 @@ class TestAValueThatIsNotText:
             button(window, "Apply").click()
 
         assert tilia_state.duration == 150
-        assert repr(tilia_state.metadata["composer"]) == repr(value)
+        assert tilia_state.metadata["composer"] == shown
 
     def test_a_file_all_text_is_unchanged_by_an_apply_with_no_edits(
         self, tilia, tmp_path, open_window, tilia_state
     ):
         path = open_file_with(tmp_path, {"composer": "Ravel", "year": "1928"})
         before = dict(tilia_state.metadata)
-        commands.execute("file.save")
+        save()
         saved = file_bytes(path)
         window = open_window()
 
@@ -1029,7 +1043,7 @@ class TestAValueThatIsNotText:
         assert asked == []
         assert tilia_state.metadata == before
         assert not tilia.is_file_modified()
-        commands.execute("file.save")
+        save()
         assert file_bytes(path) == saved
 
 
@@ -1067,9 +1081,13 @@ class TestEditFieldsWithEditsNotApplied:
             media_metadata_window.close()
         assert asked == []
 
-        # The file has the names change only.
+        # The file has the names change only. Its format keeps the media's
+        # length apart from the fields.
         with open(save_tilia_to_tmp_path(tmp_path), encoding="utf-8") as file:
-            assert json.load(file)["media_metadata"] == {**before, "custom": ""}
+            saved = json.load(file)
+        fields = {**before, "custom": ""}
+        assert saved["media"]["length"] == fields.pop("media length")
+        assert saved["metadata"] == fields
 
     @pytest.mark.parametrize("field, text", FIELD_KINDS)
     def test_yes_then_cancel_keeps_the_typing_not_applied(

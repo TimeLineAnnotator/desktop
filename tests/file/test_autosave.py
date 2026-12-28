@@ -68,6 +68,13 @@ def utf8_length(text: str) -> int:
     return len(text.encode("utf-8"))
 
 
+def autosave_the_file_open(tilia):
+    """Autosaves a copy of the document open, as TiLiA's autosaver does, once it
+    follows what TiLiA shows: setting the title records no action."""
+    tilia.sync_document()
+    return autosave(tilia.file_manager.file.copy_for_writing())
+
+
 class TestAutosaveFilename:
     def test_a_character_a_file_name_cant_hold_becomes_an_underscore(self):
         set_title("Symphony No. 5: I. Allegro")
@@ -166,12 +173,12 @@ class TestAutosave:
     ):
         set_title(title)
 
-        autosave(tilia.get_app_state())
+        autosave_the_file_open(tilia)
 
         # Written in the autosaves folder, and nothing anywhere else.
         assert files_under(tmp_path) == [f"TiLiA/autosaves/{name}"]
         written = json.loads((autosaves_folder / name).read_text(encoding="utf-8"))
-        assert written["media_metadata"]["title"] == title
+        assert written["metadata"]["title"] == title
 
     def test_isnt_written_if_its_name_isnt_in_the_autosaves_folder(
         self, tilia, tmp_path, autosaves_folder, monkeypatch
@@ -184,7 +191,7 @@ class TestAutosave:
         )
 
         with patch.object(autosave_module, "logger") as logger:
-            autosave(tilia.get_app_state())
+            autosave_the_file_open(tilia)
 
         # Nothing written, and no older autosave deleted to make room.
         assert files_under(tmp_path) == ["TiLiA/autosaves/2026-11-18_101010_Older.tla"]
