@@ -164,7 +164,7 @@ class App:
         post(
             Post.FILE_MEDIA_DURATION_CHANGED,
             duration,
-            is_confirmation=self._is_duration_confirmation(duration),
+            is_confirmation=self._confirms_file_length(duration, is_late),
         )
         changed_timelines = self.on_media_duration_changed(duration)
         if is_late:
@@ -194,6 +194,18 @@ class App:
             and stored > 0
             and abs(duration - stored) < tilia.constants.DURATION_JITTER_TOLERANCE
         )
+
+    def _confirms_file_length(self, duration: float, is_late: bool) -> bool:
+        """Whether the file takes `duration` as its own media's length, confirmed,
+        rather than as an edit. Not a report made as a restore reloads a recorded
+        state's media, which needn't be the file's. Nor a late one, YouTube's, which
+        can arrive once an undo or redo is over, unless the player has the file's
+        media: the file's media path is that of the media opened or last saved, and
+        doesn't follow the player. Other reports come as the player loads, before
+        its media path is the new media's, so they aren't compared."""
+        if self._is_restoring_state or not self._is_duration_confirmation(duration):
+            return False
+        return not is_late or get(Get.MEDIA_PATH) == self.file_manager.file.media_path
 
     def _keeps_timelines(self, duration: float) -> bool:
         """Whether `duration`, reported for the file's own media, is within the

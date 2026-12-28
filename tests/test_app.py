@@ -880,6 +880,56 @@ class TestUndoMediaChangeWithinJitterTolerance:
         # The saved file still has B, so A is an unsaved change.
         assert tilia.is_file_modified()
 
+    @pytest.fixture
+    def saved_with_b(self, tilia, tmp_path):
+        """A file saved with B, loaded after A; undone, the player reloads A."""
+
+        # As Qt's player does, the player reports the media's length as it loads
+        # it, before its media path is the new one's.
+        def load_reporting_duration(player, path):
+            player.on_media_duration_available(self.DURATIONS[str(path)])
+            return True
+
+        with (
+            patch.object(
+                QtAudioPlayer,
+                "_engine_load_media",
+                autospec=True,
+                side_effect=load_reporting_duration,
+            ),
+            Serve(Get.PLAYER_CLASS, QtAudioPlayer),
+            Serve(Get.FROM_USER_YES_OR_NO, False),
+        ):
+            save_tilia_to_tmp_path(tmp_path)
+            post(Post.APP_MEDIA_LOAD, self.MEDIA_A)
+            post(Post.APP_MEDIA_LOAD, self.MEDIA_B)
+            save_tilia_to_tmp_path(tmp_path)
+            assert not tilia.is_file_modified()
+            yield
+
+    def test_redoing_back_to_the_saved_media_leaves_file_unmodified(
+        self, tilia, saved_with_b
+    ):
+        commands.execute("edit.undo")
+        assert tilia.is_file_modified()
+        commands.execute("edit.redo")
+
+        assert get(Get.MEDIA_PATH) == self.MEDIA_B
+        assert get(Get.MEDIA_DURATION) == self.DURATIONS[self.MEDIA_B]
+        # Back at the state saved.
+        assert not tilia.is_file_modified()
+
+    def test_loading_the_saved_media_again_leaves_file_unmodified(
+        self, tilia, saved_with_b
+    ):
+        commands.execute("edit.undo")
+
+        post(Post.APP_MEDIA_LOAD, self.MEDIA_B)
+
+        assert get(Get.MEDIA_PATH) == self.MEDIA_B
+        # As saved: A's length, reported as the undo reloaded A, isn't the file's.
+        assert not tilia.is_file_modified()
+
 
 class TestUndoAcrossYouTubeMediaChange:
     # YouTube reports a video's real length asynchronously, after load_media
@@ -1107,6 +1157,33 @@ class TestLateDurationReportAfterUndoAcrossMediaChange:
 
         report_late_duration(tilia, self.LENGTH_A + 0.5)
 
+        assert not tilia.is_file_modified()
+
+
+class TestLateYouTubeReportBeforeRedoToSavedLocalMedia:
+    # The file is saved with local media. Undo goes back to YouTube media loaded
+    # before it, whose length arrives late, a little off the one recorded: a
+    # confirmation of that video's length, which says nothing about the file.
+    YOUTUBE_LENGTH = EXAMPLE_MEDIA_DURATION + DURATION_JITTER_TOLERANCE / 2
+
+    def test_redo_back_to_the_saved_state_leaves_the_file_unmodified(
+        self, tilia, tilia_state, qtui, tmp_path
+    ):
+        load_youtube_media(YOUTUBE_URL_A)
+        report_late_duration(tilia, self.YOUTUBE_LENGTH)
+        load_local_media(EXAMPLE_MEDIA_PATH)
+        save_tilia_to_tmp_path(tmp_path)
+        assert not tilia.is_file_modified()
+
+        commands.execute("edit.undo")
+        assert tilia_state.media_path == YOUTUBE_URL_A
+        report_late_duration(tilia, self.YOUTUBE_LENGTH + 0.25)
+        assert tilia.is_file_modified()
+
+        commands.execute("edit.redo")
+
+        assert tilia_state.media_path == EXAMPLE_MEDIA_PATH
+        assert tilia_state.duration == EXAMPLE_MEDIA_DURATION
         assert not tilia.is_file_modified()
 
 
