@@ -1487,7 +1487,7 @@ def in_main_loop(body):
 @contextmanager
 def media_load_runs_an_event_loop(while_loading=None):
     """Loading media runs an event loop for a while, as QtPlayer's
-    wait_for_signal does until the player reports the media loaded.
+    wait_for_media_load does until the player reports the media loaded.
     `while_loading` runs inside that loop."""
 
     def load(player, _path):

@@ -6,10 +6,12 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 
 from tests.constants import EXAMPLE_MEDIA_PATH
 from tests.utils import EXAMPLE_VIDEO_FILENAME, load_local_media
+from tilia.media.player.qtplayer import QtPlayer
 from tilia.requests import Get, Post, get, post
 from tilia.ui import commands
 
@@ -219,6 +221,46 @@ class TestLoadTheMediaAlreadyLoaded:
         tilia_errors.assert_no_error()
         assert tilia.player.is_media_loaded
         assert get(Get.MEDIA_DURATION) == 2
+
+
+class TestLoadWait:
+    # TiLiA waits until Qt's player says it has loaded the media, or that it
+    # can't. Qt loads on a thread of its own, slower on a busy computer.
+
+    def test_a_slow_load_counts_as_loaded(self, tilia, qtui, tilia_errors, tmp_path):
+        take1, take2 = tmp_path / "take1.wav", tmp_path / "take2.wav"
+        write_silence(take1, 2)
+        write_silence(take2, 3)
+        load_local_media(take1)  # So that the player is the one for audio.
+        player = tilia.player.player
+        set_source = player.setSource
+
+        def set_source_late(source):
+            # Qt starts loading half a second late, as on a busy computer.
+            QTimer.singleShot(500, lambda: set_source(source))
+
+        with patch.object(player, "setSource", set_source_late):
+            load_local_media(take2)
+
+        tilia_errors.assert_no_error()
+        assert tilia.player.media_path == str(take2)
+        assert get(Get.MEDIA_DURATION) == 3
+
+    @pytest.mark.parametrize("content", [b"not audio", None], ids=["bad", "missing"])
+    def test_a_bad_file_fails_at_once(
+        self, tilia, qtui, tilia_errors, tmp_path, content
+    ):
+        take = tmp_path / "take1.wav"
+        if content is not None:
+            take.write_bytes(content)
+
+        start = time.monotonic()
+        load_local_media(take)
+        waited = time.monotonic() - start
+
+        tilia_errors.assert_in_error_title("Media load failed")
+        assert not tilia.player.is_media_loaded
+        assert waited < QtPlayer.LOAD_TIMEOUT / 4
 
 
 class TestClearWithoutMedia:
