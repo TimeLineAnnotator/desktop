@@ -1,3 +1,4 @@
+import errno
 import json
 import shutil
 import sys
@@ -22,6 +23,7 @@ from tests.utils import (
     save_tilia_to_tmp_path,
 )
 from tilia.file import autosave
+from tilia.file.common import write_tilia_file_to_disk
 from tilia.file.file_manager import FileManager
 from tilia.file.media_metadata import MediaMetadata
 from tilia.file.tilia_file import TiliaFile
@@ -521,3 +523,75 @@ class TestOtherMediaIsAnUnsavedChange:
         load_local_media((takes / "take2.mp3").as_posix())
 
         assert saver.needs_auto_save()
+
+
+class TestASaveThatFails:
+    """A save that can't write, to a disk that is full or gone, is no save: the file
+    still reads as modified, so closing TiLiA asks to save it, and a Save As keeps
+    the file's path."""
+
+    @pytest.fixture
+    def piece(self, qtui, tilia, tls, tmp_path) -> Path:
+        """piece.tla, open, with a change: a marker timeline it doesn't store."""
+        path = Path(save_tilia_to_tmp_path(tmp_path, "piece"))
+        commands.execute("file.open", path)
+        commands.execute("timelines.add.marker", name="")
+        assert tilia.is_file_modified()
+        return path
+
+    @pytest.fixture
+    def disk_full(self):
+        error = OSError(errno.ENOSPC, "No space left on device")
+        with patch(
+            "tilia.file.file_manager.write_tilia_file_to_disk", side_effect=error
+        ) as write:
+            yield write
+
+    @staticmethod
+    def closing_asks() -> bool:
+        """Closes TiLiA, cancelling the question if there is one."""
+        with (
+            Serve(Get.FROM_USER_SHOULD_SAVE_CHANGES, (False, False)) as asked,
+            PatchPost("tilia.app", Post.UI_EXIT),
+        ):
+            commands.execute("tilia.close")
+        return asked.called
+
+    def test_save(self, piece, tilia, tilia_errors, disk_full):
+        commands.execute("file.save")
+
+        disk_full.assert_called_once()
+        tilia_errors.assert_in_error_title("Save file")
+        assert tilia.is_file_modified()
+        assert self.closing_asks()
+
+    def test_save_as(self, piece, tilia, tilia_errors, disk_full, tmp_path):
+        with patch_file_dialog(True, [str(tmp_path / "other.tla")]):
+            commands.execute("file.save_as")
+
+        disk_full.assert_called_once()
+        tilia_errors.assert_in_error_title("Save file")
+        assert Path(get(Get.FILE_PATH)) == piece
+        assert tilia.is_file_modified()
+        assert self.closing_asks()
+
+    def test_save_as_of_a_new_file(
+        self, qtui, tilia, tls, tilia_errors, disk_full, tmp_path
+    ):
+        commands.execute("timelines.add.marker", name="")
+        path = str(tmp_path / "piece.tla")
+        with patch_file_dialog(True, [path]):
+            commands.execute("file.save")
+
+        disk_full.assert_called_once()
+        tilia_errors.assert_in_error_title("Save file")
+        assert get(Get.FILE_PATH) == ""
+        assert tilia.is_file_modified()
+
+        # So the next save asks where to save, as the first did.
+        disk_full.side_effect = write_tilia_file_to_disk
+        with patch_file_dialog(True, [path]) as dialog:
+            commands.execute("file.save")
+        dialog.assert_called_once()
+        assert Path(get(Get.FILE_PATH)) == Path(path)
+        assert not tilia.is_file_modified()
