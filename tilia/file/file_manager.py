@@ -12,7 +12,7 @@ from tilia.exceptions import (
     MediaMetadataFieldNotFound,
     NoReplyToRequest,
 )
-from tilia.file.common import are_tilia_data_equal, normalize_media_path
+from tilia.file.common import are_tilia_data_equal
 from tilia.file.media_metadata import MediaMetadata
 from tilia.file.open_document import OpenDocument
 from tilia.file.tla_bridge import TIMELINE_KINDS
@@ -127,10 +127,6 @@ class FileManager:
         # mutated object — never reports any change. The snapshot is
         # refreshed by the file setter below and by save().
         self._saved_metadata: dict = {}
-        # Likewise for media_path, which on_player_url_changed keeps in step
-        # with the player. Normalized, as write_tilia_file_to_disk converts
-        # local paths to POSIX while the player may hold backslashes.
-        self._saved_media_path: str = ""
         self._setup_requests()
         self._setup_commands()
         self._setup_file()
@@ -514,7 +510,6 @@ class FileManager:
 
     def resync_saved_metadata(self) -> None:
         self._saved_metadata = dict(self.file.media_metadata)
-        self._saved_media_path = normalize_media_path(self.file.media_path)
 
     def is_file_modified(self, current_data: dict) -> bool:
         if self.file.unknown_discarded:
@@ -534,10 +529,7 @@ class FileManager:
         self, duration: float, is_confirmation: bool = False
     ) -> None:
         self.file.media_metadata["media length"] = duration
-        if (
-            is_confirmation
-            and normalize_media_path(self.file.media_path) == self._saved_media_path
-        ):
+        if is_confirmation:
             # The player is confirming the duration of media that already
             # belongs to the current file (App posts this while
             # should_scale_timelines == "keep", e.g. right after opening a

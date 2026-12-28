@@ -1,18 +1,7 @@
 from __future__ import annotations
 
 import os
-import re
 from pathlib import Path
-
-import tilia.constants
-
-
-def normalize_media_path(path: str) -> str:
-    """Returns `path` as it is written to a file: POSIX if it is a local path,
-    unchanged if it is a YouTube URL."""
-    if path and not re.match(tilia.constants.YOUTUBE_URL_REGEX, path):
-        return Path(path).as_posix()
-    return path
 
 
 def are_tilia_data_equal(data1: dict, data2: dict) -> bool:
