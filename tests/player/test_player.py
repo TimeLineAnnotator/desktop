@@ -1,6 +1,8 @@
 import os
 import sys
 import time
+import wave
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -8,7 +10,7 @@ from PySide6.QtWidgets import QApplication
 
 from tests.constants import EXAMPLE_MEDIA_PATH
 from tests.utils import EXAMPLE_VIDEO_FILENAME, load_local_media
-from tilia.requests import Post, post
+from tilia.requests import Get, Post, get, post
 from tilia.ui import commands
 
 
@@ -152,6 +154,71 @@ class TestReplacePlayerWhilePlaying:
         assert uncaught == []
         assert tilia.player.MEDIA_TYPE == second
         assert not tilia.player.is_playing
+
+
+def write_silence(path: Path, seconds: float) -> None:
+    """Writes a silent WAV file `seconds` long at `path`."""
+    rate = 8000
+    with wave.open(str(path), "wb") as file:
+        file.setnchannels(1)
+        file.setsampwidth(2)
+        file.setframerate(rate)
+        file.writeframes(b"\0\0" * int(rate * seconds))
+
+
+class TestLoadTheMediaAlreadyLoaded:
+    # Qt's player ignores the source it has already, and reports nothing for
+    # it, so loading the media already loaded used to fail. These use the real
+    # player, on a file of their own.
+
+    @pytest.fixture
+    def take(self, tmp_path):
+        path = tmp_path / "take1.wav"
+        write_silence(path, 2)
+        return path
+
+    def test_loads_again_from_the_start(self, tilia, qtui, tilia_errors, take):
+        load_local_media(take)
+        commands.execute("media.seek", 1.5)
+        assert tilia.player.player.position() == 1500
+
+        load_local_media(take)
+
+        tilia_errors.assert_no_error()
+        assert tilia.player.is_media_loaded
+        assert tilia.player.media_path == str(take)
+        assert get(Get.MEDIA_DURATION) == 2
+        assert tilia.player.player.position() == 0
+
+        tilia.player.audio_output.setMuted(True)
+        commands.execute("media.toggle_play", True)
+        process_events_for(0.3)
+        commands.execute("media.toggle_play", False)
+        assert tilia.player.current_time < 1.5
+
+    def test_reads_the_file_again(self, tilia, qtui, tilia_errors, take):
+        # For example, the recording was replaced.
+        load_local_media(take)
+
+        write_silence(take, 3)
+        load_local_media(take)
+
+        tilia_errors.assert_no_error()
+        assert tilia.player.is_media_loaded
+        assert get(Get.MEDIA_DURATION) == 3
+
+    def test_loads_after_it_failed(self, tilia, qtui, tilia_errors, take):
+        take.write_bytes(b"not audio")
+        load_local_media(take)
+        tilia_errors.assert_in_error_title("Media load failed")
+        tilia_errors.errors.clear()
+
+        write_silence(take, 2)
+        load_local_media(take)
+
+        tilia_errors.assert_no_error()
+        assert tilia.player.is_media_loaded
+        assert get(Get.MEDIA_DURATION) == 2
 
 
 class TestClearWithoutMedia:

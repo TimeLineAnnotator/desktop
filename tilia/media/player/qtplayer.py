@@ -83,7 +83,13 @@ class QtPlayer(Player):
         )
         def load_media(media_path):
             self._engine_stop()  # Must be _engine_stop() instead of player.stop() to avoid freeze.
-            self.player.setSource(QUrl.fromLocalFile(media_path))
+            source = QUrl.fromLocalFile(media_path)
+            if self.player.source() == source:
+                # Qt ignores a source it has already and reports nothing, so
+                # the wait above would fail. Cleared first, the media loads
+                # again as any other does, from the file as it is now.
+                self.player.setSource(QUrl())
+            self.player.setSource(source)
             return True
 
         success = load_media(media_path)
