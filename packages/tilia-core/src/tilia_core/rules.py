@@ -47,6 +47,7 @@ from collections.abc import (
     Iterator,
     Mapping,
     Sequence,
+    Set,
 )
 from dataclasses import dataclass
 from types import ModuleType
@@ -187,13 +188,28 @@ SAME_ROW_ID = "same_row_id"
 NEGATIVE_MEASURE_NUMBER = "negative_measure_number"
 
 
+class _AtOdds:
+    """The ids of the others a component is at odds with, in the order given, each
+    found as it is asked for. There is at least one."""
+
+    def __iter__(self) -> Iterator[str]:
+        raise NotImplementedError
+
+    def naming(self, limit: int, named: Set[str]) -> tuple[list[str], int]:
+        """The first `limit` of them that aren't in `named`, and how many more
+        aren't."""
+        raise NotImplementedError
+
+
 class Outcome(tuple[bool, str]):
     """What checking the rules gives: `(True, "")`, or `(False, reason)`.
 
     It is true when no rule is broken, so `if rules.marker(...):` reads as "the
     marker keeps to the rules"; it also unpacks as `ok, reason`. `others` are
     the ids of the other components a broken rule is about: those at the same
-    time or place, the hierarchies it crosses, the ranges it should join. `code`
+    time or place, the hierarchies it crosses, the ranges it should join, found
+    when they are first asked for where they are many. `naming` gives the first
+    of them and how many more there are, without finding the rest. `code`
     says which rule it is, in words that don't change with the values its reason
     quotes. `about` says what of the component the rule checks, where one code
     is given by rules about different attributes of one component: "start" and
@@ -206,7 +222,7 @@ class Outcome(tuple[bool, str]):
     # Read through `others`, `code` and `about`, which can't be set: every outcome
     # that keeps to the rules is the one `OK`. A tuple's subclass can't give it a
     # slot.
-    _others: tuple[str, ...]
+    _others: tuple[str, ...] | _AtOdds
     _code: str
     _about: str
 
@@ -219,7 +235,7 @@ class Outcome(tuple[bool, str]):
         about: str = "",
     ) -> Outcome:
         outcome = super().__new__(cls, (bool(ok), reason))
-        outcome._others = tuple(others)
+        outcome._others = others if isinstance(others, _AtOdds) else tuple(others)
         outcome._code = code
         outcome._about = about
         return outcome
@@ -229,11 +245,27 @@ class Outcome(tuple[bool, str]):
 
     def __getnewargs__(self) -> tuple[bool, str, tuple[str, ...], str, str]:  # type: ignore[override]
         # What copy and pickle give __new__: a tuple's would be the pair alone.
-        return self[0], self[1], self._others, self._code, self._about
+        return self[0], self[1], self.others, self._code, self._about
 
     @property
     def others(self) -> tuple[str, ...]:
+        if isinstance(self._others, _AtOdds):
+            self._others = tuple(self._others)
         return self._others
+
+    def naming(
+        self, limit: int, named: Collection[str] = ()
+    ) -> tuple[list[str], int, bool]:
+        """The first `limit` of `others`, in order, that aren't in `named`, how many
+        more of them aren't either, and whether there are any others at all. As
+        listing them gives it, but in far less time where they are thousands."""
+        others = self._others
+        if isinstance(others, _AtOdds):
+            names = named if isinstance(named, Set) else set(named)
+            kept, more = others.naming(limit, names)
+            return kept, more, True
+        left = [other for other in others if other not in named]
+        return left[:limit], max(0, len(left) - limit), len(others) > 0
 
     @property
     def about(self) -> str:
@@ -304,18 +336,22 @@ def _first(checks: Iterable[Check]) -> Outcome | None:
     return None
 
 
-def _every(checks: Sequence[Check]) -> list[Outcome]:
-    """Every rule `checks` find broken. The first check is that the times are
-    numbers and the texts text: when it finds one that isn't, the others, which
-    compare them, aren't made."""
-    found = []
+def _first_and_rest(
+    checks: Sequence[Check], every: bool
+) -> tuple[Outcome | None, tuple[Outcome, ...]]:
+    """`_first`'s outcome, and, when `every`, the others `checks` find broken after
+    it, each check made once. The first check is that the times are numbers and the
+    texts text: when it finds one that isn't, the others, which compare them, aren't
+    made."""
     for check in checks:
         broken = check()
         if broken is not None and not broken:
-            found.append(broken)
-            if check is checks[0]:
-                break
-    return found
+            if not every or check is checks[0]:
+                return broken, ()
+            after = checks[checks.index(check) + 1 :]
+            later = (later_check() for later_check in after)
+            return broken, tuple(o for o in later if o is not None and not o)
+    return None, ()
 
 
 def _kept(
@@ -769,16 +805,22 @@ def check_timeline(
     Rather than compare each component with every other one, it finds those
     whose rules a component could break: the points at its time, the
     hierarchies that overlap it (by the order of their starts), the ranges that
-    come next in its row. So n components take about n log n, plus the others
-    found: those the outcomes name, and for a hierarchy, those it lies inside
-    or around.
+    come next in its row. So n components take about n log n, plus the others found,
+    where few hierarchies overlap. Where many are at one time, or follow one in its
+    row, the group they are in is found, and each told from it. A hierarchy that
+    overlaps many others is compared with each, until there are enough such
+    hierarchies that they are told sooner from sets of bits, 64 of them at a time
+    (`_Others._many_overlapping`): n that all cross each other take time in proportion to n²,
+    by a small factor. An outcome finds the others it is about only as they are asked
+    for (`Outcome.others`), but an import's finds them all: its components are checked
+    with those kept so far, not with every one.
     """
     if skip_broken and every_rule:
         raise ValueError("every_rule is for a timeline checked with every component")
     components = list(components)
     _needed(components, rows, page_count)
     kinds = _Kinds(media_length, rows or (), page_count or 0)
-    others = _Others(components)
+    others = _Others(components, every=not skip_broken)
     covered = [
         place for place, component in enumerate(components) if component.kind in KINDS
     ]
@@ -790,10 +832,10 @@ def check_timeline(
         component = components[place]
         kind, attrs = component.kind, component.attrs
         with_others = others.of(place)
-        broken, unable = kinds.broken(kind, attrs, with_others)
-        also: tuple[Outcome, ...] = ()
-        if every_rule and broken is not None:
-            also = tuple(kinds.every(kind, attrs, with_others)[1:])
+        broken, also, unable = kinds.broken(kind, attrs, with_others, every_rule)
+        if broken is not None:
+            broken = with_others.complete(broken)
+            also = tuple(with_others.complete(outcome) for outcome in also)
         found[component.id] = _found(attrs, broken, unable, also)
         if skip_broken and broken is None:
             others.add(place)
@@ -1236,11 +1278,15 @@ class _Kinds:
         self._music21: tuple[ModuleType | None, Exception | None] | None = None
 
     def broken(
-        self, kind: str, attrs: Mapping[str, Any], others: Iterable[tla.Component]
-    ) -> tuple[Outcome | None, CantCheck | None]:
+        self,
+        kind: str,
+        attrs: Mapping[str, Any],
+        others: Iterable[tla.Component],
+        every: bool,
+    ) -> tuple[Outcome | None, tuple[Outcome, ...], CantCheck | None]:
         """The first rule but the color that a component of `kind` with `attrs`
-        breaks, or None; and when it breaks none, whether the rules that need
-        music21 couldn't be checked."""
+        breaks, or None; when `every`, the other rules it breaks after that; and when
+        it breaks none, whether the rules that need music21 couldn't be checked."""
         error = None
         if kind in _NEED_MUSIC21:
             if self._music21 is None:
@@ -1248,30 +1294,258 @@ class _Kinds:
                 self._context.music21 = self._music21[0]
             error = self._music21[1]
         rules = _RULES[kind]
-        broken = _first(rules(self._media_length, others, attrs, self._context))
+        checks = rules(self._media_length, others, attrs, self._context)
+        broken, also = _first_and_rest(checks, every)
         if broken is None and kind in _NEED_MUSIC21 and self._context.music21 is None:
             # The cause the kind's function raises it from.
             unable = CantCheck(kind, error)
             unable.__cause__ = error
-            return None, unable
-        return broken, None
+            return None, (), unable
+        return broken, also, None
 
-    def every(
-        self, kind: str, attrs: Mapping[str, Any], others: Iterable[tla.Component]
-    ) -> list[Outcome]:
-        """Every rule but the color that a component of `kind` with `attrs` breaks,
-        the first being what `broken` gives."""
-        return _every(_RULES[kind](self._media_length, others, attrs, self._context))
+
+# How many others a component is compared with one by one when a timeline is read.
+# Thousands at odds with each other are too many to list for each of them, so past
+# this many, they are found together: as a group they are in, or as a set of bits.
+_FEW_OTHERS = 32
+# A hierarchy that overlaps more than `_FEW_OTHERS` others, and more than this part of
+# all, is told from sets of bits, which then takes less time than comparing it with
+# each; and that many times the hierarchies there are is how many comparisons, for
+# such hierarchies, are made one by one before the sets are: about as many as making
+# them takes.
+_CROWD = 800
+_BY_ONE = 4
+
+
+class _Ids:
+    """Components' ids as they were when they were checked, and the place of each,
+    looked up when it is asked for: what is found later is of the components checked,
+    and keeps none of them."""
+
+    def __init__(self, components: Sequence[tla.Component]) -> None:
+        self._ids = [component.id for component in components]
+        self._places: dict[Any, int] | None = None
+
+    def of(self, place: int) -> str:
+        return self._ids[place]
+
+    def place(self, id_: object) -> int | None:
+        if self._places is None:
+            self._places = {id_: place for place, id_ in enumerate(self._ids)}
+        try:
+            return self._places.get(id_)
+        except TypeError:  # not hashable, so no component's
+            return None
+
+
+class _InGroup(_AtOdds):
+    """Those of `group`, the places, in order, of components that are at one time or
+    one place, or that start first in a row, but the one at `place`."""
+
+    def __init__(self, group: Sequence[int], place: int, ids: _Ids) -> None:
+        self._group, self._place, self._ids = group, place, ids
+
+    def _holds(self, place: int) -> bool:
+        at = bisect.bisect_left(self._group, place)
+        return at < len(self._group) and self._group[at] == place
+
+    def __iter__(self) -> Iterator[str]:
+        return (self._ids.of(other) for other in self._group if other != self._place)
+
+    def naming(self, limit: int, named: Set[str]) -> tuple[list[str], int]:
+        left = (other for other in self if other not in named)
+        kept = list(itertools.islice(left, limit))
+        gone = sum(self._is_other(other) for other in named)
+        return kept, len(self._group) - self._holds(self._place) - gone - len(kept)
+
+    def _is_other(self, other: str) -> bool:
+        place = self._ids.place(other)
+        return place is not None and place != self._place and self._holds(place)
+
+
+class _Crossing(_AtOdds):
+    """The hierarchies the one at `place` crosses, at least one. They are found again
+    each time, since to keep them would take a bit for each pair of hierarchies."""
+
+    def __init__(self, place: int, crossings: _Crossings, ids: _Ids) -> None:
+        self._place, self._crossings, self._ids = place, crossings, ids
+
+    @property
+    def _mask(self) -> int:
+        return self._crossings.crossed_by(self._place)
+
+    def __iter__(self) -> Iterator[str]:
+        # The digits of an integer, in one go, are far quicker to read than its
+        # bits one at a time, when all are read.
+        digits = bin(self._mask)[:1:-1]
+        return (
+            self._ids.of(self._crossings.places[bit])
+            for bit, digit in enumerate(digits)
+            if digit == "1"
+        )
+
+    def naming(self, limit: int, named: Set[str]) -> tuple[list[str], int]:
+        left = self._mask
+        for other in named:
+            place = self._ids.place(other)
+            bit = None if place is None else self._crossings.bits.get(place)
+            if bit is not None:
+                left &= ~(1 << bit)
+        more = left.bit_count()
+        kept = []
+        while left and len(kept) < limit:
+            lowest = left & -left
+            kept.append(self._ids.of(self._crossings.places[lowest.bit_length() - 1]))
+            left ^= lowest
+        return kept, more - len(kept)
+
+
+class _Crossings:
+    """For each hierarchy of a timeline, those it crosses, as an integer with a bit
+    for each hierarchy that can be crossed, the first's the lowest: what `_cross`
+    says of two, said of one and all the others at once.
+
+    `_cross` asks only how two hierarchies' starts, ends and levels compare. Put the
+    times in order, and those that are `_lt` one of them, or that it is `_lt`, are
+    all those before a point of the order, or from one on. The point is found by
+    halving, with `_lt` itself, so a time that is close to another is found as
+    `_cross` finds it (`_lt(a, b)` is false and then true as b goes up). So each
+    thing `_cross` asks of a pair is, of one hierarchy and all the others, the set
+    of those whose start, end or level comes before a point, which `_Below` gives,
+    and its "and" and "not" are those of the sets.
+
+    A hierarchy whose start, end or level can't be compared crosses none."""
+
+    def __init__(self, components: Sequence[tla.Component]) -> None:
+        hierarchies = [
+            (place, component.attrs)
+            for place, component in enumerate(components)
+            if component.kind == "hierarchy"
+            and all(
+                _is_comparable(component.attrs.get(name))
+                for name in ("start", "end", "level")
+            )
+        ]
+        self.places = [place for place, _ in hierarchies]  # of each bit's hierarchy
+        self.bits = {place: bit for bit, place in enumerate(self.places)}
+        starts = [attrs["start"] for _, attrs in hierarchies]
+        ends = [attrs["end"] for _, attrs in hierarchies]
+        levels = [attrs["level"] for _, attrs in hierarchies]
+        times = sorted({*starts, *ends})
+        order = {time: rank for rank, time in enumerate(times)}
+        # The first rank not before a time (its tolerance counts), and the first
+        # that comes after it, for each time.
+        self._before = [self._first_not_before(times, at) for at in range(len(times))]
+        self._after = [self._first_after(times, at) for at in range(len(times))]
+        self._start_ranks = [order[start] for start in starts]
+        self._end_ranks = [order[end] for end in ends]
+        ranked = {level: rank for rank, level in enumerate(sorted(set(levels)))}
+        self._top_level = len(ranked) - 1
+        self._level_ranks = [ranked[level] for level in levels]
+        self._starts = _Below(self._start_ranks)
+        self._ends = _Below(self._end_ranks)
+        self._levels = _Below(self._level_ranks)
+
+    @staticmethod
+    def _first_not_before(times: Sequence[float], at: int) -> int:
+        """The first rank whose time isn't `_lt` the one at `at`."""
+        if not at or _lt(times[at - 1], times[at]):
+            return at
+        return bisect.bisect_left(
+            times, True, 0, at, key=lambda time: not _lt(time, times[at])
+        )
+
+    @staticmethod
+    def _first_after(times: Sequence[float], at: int) -> int:
+        """The first rank whose time the one at `at` is `_lt`."""
+        if at + 1 == len(times) or _lt(times[at], times[at + 1]):
+            return at + 1
+        return bisect.bisect_left(
+            times, True, at + 1, len(times), key=lambda time: _lt(times[at], time)
+        )
+
+    def crossed_by(self, place: int) -> int:
+        """The hierarchies that the one at `place`, which can be compared, crosses."""
+        bit = self.bits[place]
+        start, end = self._start_ranks[bit], self._end_ranks[bit]
+        level = self._level_ranks[bit]
+        # `a ^ (a & b)` is `a & ~b`, which takes several times as long.
+        crossed = self._starts.below(self._before[end])
+        crossed ^= crossed & self._ends.below(self._after[start])
+        if level < self._top_level:  # those it lies inside, at a higher level
+            inside = self._starts.below(self._after[start])
+            inside ^= inside & self._ends.below(self._before[end])
+            inside ^= inside & self._levels.below(level + 1)
+            crossed ^= crossed & inside
+        if level > 0:  # those that lie inside it, at a lower level
+            around = self._ends.below(self._after[end])
+            around ^= around & self._starts.below(self._before[start])
+            crossed ^= crossed & around & self._levels.below(level)
+        return crossed ^ (crossed & 1 << bit)
+
+
+class _Below:
+    """Which of some items have a rank below a number, as an integer with a bit for
+    each item: the first of them, in the order of their ranks, made in advance for
+    each rank there is, where they are few, as levels are, or for a mark every few
+    of them."""
+
+    def __init__(self, ranks: Sequence[int]) -> None:
+        self._items = sorted(range(len(ranks)), key=ranks.__getitem__)
+        self._ranks = [ranks[item] for item in self._items]
+        self._bytes = (len(ranks) + 7) // 8
+        # More between marks for more of them, so that the marks don't take more
+        # memory than a file of so many would.
+        self._step = max(8, len(ranks) // 2048)
+        self._marks = [0]
+        self._at_ranks: list[int] | None = None
+        self._distinct = sorted(set(ranks))
+        mask, done = 0, 0
+        if len(self._distinct) <= 64:
+            self._at_ranks = [0]
+            for rank in self._distinct:
+                while done < len(self._items) and self._ranks[done] == rank:
+                    mask |= 1 << self._items[done]
+                    done += 1
+                self._at_ranks.append(mask)
+            return
+        for done, item in enumerate(self._items, 1):
+            mask |= 1 << item
+            if done % self._step == 0:
+                self._marks.append(mask)
+
+    def below(self, rank: int) -> int:
+        """The items whose rank is below `rank`."""
+        if self._at_ranks is not None:
+            return self._at_ranks[bisect.bisect_left(self._distinct, rank)]
+        count = bisect.bisect_left(self._ranks, rank)
+        mark = count // self._step
+        rest = self._items[mark * self._step : count]
+        mask = self._marks[mark]
+        if len(rest) > 12:  # quicker than as many ors, of integers this long
+            bits = bytearray(self._bytes)
+            for item in rest:
+                bits[item >> 3] |= 1 << (item & 7)
+            return mask | int.from_bytes(bits, "little")
+        for item in rest:
+            mask |= 1 << item
+        return mask
 
 
 class _Others:
     """The other components each component is checked with, found without
     comparing it with every one: those its rules could find it at odds with,
     among those added. Every component is added when reading, and each one kept
-    so far when importing."""
+    so far when importing.
 
-    def __init__(self, components: Sequence[tla.Component]) -> None:
+    When `every`, as in reading, all are added before any is checked, so nothing
+    changes from one check to the next. Then only a few others of a group at odds
+    are given to the rules, enough to say whether one is broken, and what
+    `_Found.complete` gives their outcomes tells the rest."""
+
+    def __init__(self, components: Sequence[tla.Component], every: bool) -> None:
         self._components = components
+        self._every = every
         self._at_time = _ByValue()  # points' places, by kind and time
         # Hierarchies' places, by start, end and level, for those at the same
         # place as one with a start or an end that `==` finds equal to a number
@@ -1279,6 +1553,13 @@ class _Others:
         self._at_place = _ByValue()
         self._spans = _Spans(components)  # hierarchies, by the order of their starts
         self._rows = _ByValue()  # each row's ranges, as (start, place), by start
+        self._ids = _Ids(components)
+        self._following: dict[int, list[int]] = {}  # by the first that follows
+        # How many others are many (`_many_overlapping`), and how many comparisons are still to
+        # be made one by one, with hierarchies that overlap many.
+        self._crowd = max(_FEW_OTHERS, len(self._spans) // _CROWD)
+        self._by_one = _BY_ONE * len(self._spans)
+        self._crossings: _Crossings | None = None
 
     def add(self, place: int) -> None:
         component = self._components[place]
@@ -1307,41 +1588,131 @@ class _Others:
         """
         return _Found(lambda: self._found(place))
 
-    def _found(self, place: int) -> list[tla.Component]:
+    def _found(self, place: int) -> tuple[list[tla.Component], dict[str, _AtOdds]]:
+        """Those given to the rules, and, by the code of the rule they break, the
+        others of the groups they were chosen from."""
         component = self._components[place]
         kind, attrs = component.kind, component.attrs
         places: Iterable[int] = ()
+        at_odds: dict[str, _AtOdds] = {}
         if kind == "hierarchy":
-            start, end = attrs.get("start"), attrs.get("end")
-            if _is_number(start) and _is_number(end):
-                spot = (start, end, attrs.get("level"))
-                places = {
-                    *self._at_place.get(spot),
-                    *self._spans.overlapping(start, end),
-                }
+            places = self._hierarchies(place, attrs, at_odds)
         elif kind == "range":
             start = attrs.get("start")
             if attrs.get("joined_right") is not None and _is_number(start):
-                places = _next_starts(self._rows.get(attrs.get("row_id")), start)
+                places = self._next_ranges(attrs, start, at_odds)
         elif kind in _POINT_KINDS:
             time = attrs.get("time")
             if _is_number(time):
-                places = self._at_time.get((kind, time))
-        return [self._components[other] for other in sorted(places) if other != place]
+                group = self._at_time.get((kind, time))
+                places = self._in_group(SAME_TIME, group, place, at_odds)
+        others = [self._components[other] for other in sorted(places) if other != place]
+        return others, at_odds
+
+    def _in_group(
+        self, code: str, group: Sequence[int], place: int, at_odds: dict[str, _AtOdds]
+    ) -> Sequence[int]:
+        """The places of `group`, to which the one at `place` belongs, that are
+        given to the rule with the code `code`: all, or, when they are many, the
+        first other, with the rest among `at_odds`."""
+        if not self._every or len(group) - 1 <= _FEW_OTHERS:
+            return group
+        at_odds[code] = _InGroup(group, place, self._ids)
+        return [next(other for other in group if other != place)]
+
+    def _hierarchies(
+        self, place: int, attrs: Mapping[str, Any], at_odds: dict[str, _AtOdds]
+    ) -> Iterable[int]:
+        start, end, level = attrs.get("start"), attrs.get("end"), attrs.get("level")
+        if not (_is_number(start) and _is_number(end)):
+            return ()
+        same = self._at_place.get((start, end, level))
+        if len(same) > _FEW_OTHERS:
+            same = self._in_group(SAME_PLACE, same, place, at_odds)
+        overlapping = self._spans.overlapping(
+            start, end, _FEW_OTHERS if self._every else None
+        )
+        if overlapping is None:
+            overlapping = self._many_overlapping(start, end)
+        if overlapping is not None:
+            return {*same, *overlapping}
+        places = set(same)
+        if self._crossings is None:
+            self._crossings = _Crossings(self._components)
+        if _is_comparable(level):
+            crossed = self._crossings.crossed_by(place)
+            if crossed:
+                first = (crossed & -crossed).bit_length() - 1
+                places.add(self._crossings.places[first])
+                at_odds[CROSSING] = _Crossing(place, self._crossings, self._ids)
+        return places
+
+    def _many_overlapping(self, start: float, end: float) -> list[int] | None:
+        """The hierarchies a hierarchy from `start` to `end` overlaps, more than a few
+        of them, to be compared with it one by one; or None, where they are many, and
+        the sets of bits of `_Crossings` tell sooner which of them it crosses.
+
+        They are many when they are more than `_crowd`. Making the sets takes time,
+        about as long as comparing a hierarchy with each of `_by_one`, so as many
+        comparisons are made first with those that overlap many: few of them, such as
+        one over all the others, never need the sets."""
+        if self._spans.about(start, end) <= self._crowd:
+            # The count is of the starts and the ends alone, which one that ends
+            # before it starts sets wrong.
+            overlapping = self._spans.overlapping(start, end, 4 * self._crowd)
+            if overlapping is not None:
+                return overlapping
+        if self._crossings is None and self._by_one > 0:
+            overlapping = self._spans.overlapping(start, end, self._by_one)
+            if overlapping is not None:
+                self._by_one -= len(overlapping)
+                return overlapping
+        return None
+
+    def _next_ranges(
+        self, attrs: Mapping[str, Any], start: float, at_odds: dict[str, _AtOdds]
+    ) -> Iterable[int]:
+        """The ranges of the row that start first after `start`, which `_joined`
+        could name: all, or, when they are many, the first and the one it joins, with
+        all of them among `at_odds`."""
+        starts = self._rows.get(attrs.get("row_id"))
+        first, stop = _next_starts(starts, start)
+        if not self._every or stop - first <= _FEW_OTHERS:
+            return [other for _, other in starts[first:stop]]
+        head = starts[first][1]
+        group = self._following.get(head)
+        if group is None:
+            group = self._following[head] = [other for _, other in starts[first:stop]]
+        at_odds[BAD_JOIN] = _InGroup(group, -1, self._ids)
+        # What it joins too, which makes no difference when it isn't one of them.
+        target = self._ids.place(attrs["joined_right"])
+        return {head} if target is None else {head, target}
 
 
 class _Found:
     """The others a component is checked with, found the first time a rule
     between components reads them."""
 
-    def __init__(self, find: Callable[[], list[tla.Component]]) -> None:
+    def __init__(
+        self,
+        find: Callable[[], tuple[list[tla.Component], dict[str, _AtOdds]]],
+    ) -> None:
         self._find = find
         self._others: list[tla.Component] | None = None
+        self._at_odds: dict[str, _AtOdds] = {}
 
     def __iter__(self) -> Iterator[tla.Component]:
         if self._others is None:
-            self._others = self._find()
+            self._others, self._at_odds = self._find()
         return iter(self._others)
+
+    def complete(self, outcome: Outcome) -> Outcome:
+        """`outcome` with all its others, where its rule was given only some. One
+        that names none, having been given only those, has none."""
+        at_odds = self._at_odds.get(outcome.code)
+        if at_odds is None or not outcome._others:
+            return outcome
+        return Outcome(outcome.ok, outcome.reason, at_odds, outcome.code, outcome.about)
 
 
 class _ByValue:
@@ -1406,12 +1777,26 @@ class _Spans:
         )
         self._starts = [start for start, _, _ in spans]
         self._ends = [end for _, end, _ in spans]
+        self._sorted_ends: list[float] | None = None  # when `about` asks
         self._places = [place for _, _, place in spans]
         self._leaf_of = {place: leaf for leaf, place in enumerate(self._places)}
         self._leaves = 1 << max(len(spans) - 1, 0).bit_length()
         # Node 1 is the root, node n's children are 2n and 2n + 1, and the
         # leaves come last, in the starts' order.
         self._latest: list[float] = [-math.inf] * (2 * self._leaves)
+
+    def __len__(self) -> int:
+        return len(self._starts)
+
+    def about(self, start: float, end: float) -> int:
+        """About how many of the hierarchies, all of them added, start before `end`
+        and end after `start`, by the order of their starts and that of their ends:
+        as many as `overlapping` gives but for those that end before they start."""
+        if self._sorted_ends is None:
+            self._sorted_ends = sorted(self._ends)
+        return bisect.bisect_left(self._starts, end) - bisect.bisect_right(
+            self._sorted_ends, start
+        )
 
     def add(self, place: int) -> None:
         leaf = self._leaf_of.get(place)
@@ -1423,11 +1808,14 @@ class _Spans:
             self._latest[node] = end
             node //= 2
 
-    def overlapping(self, start: float, end: float) -> list[int]:
+    def overlapping(
+        self, start: float, end: float, most: int | None = None
+    ) -> list[int] | None:
         """The places of the hierarchies added that start before `end` and end
-        after `start`: every one that a hierarchy from `start` to `end` crosses."""
+        after `start`: every one that a hierarchy from `start` to `end` crosses.
+        None when there are more than `most`, as soon as that is known."""
         before = bisect.bisect_left(self._starts, end)
-        found = []
+        found: list[int] = []
         nodes = [(1, 0, self._leaves)]
         while nodes:
             node, low, high = nodes.pop()
@@ -1435,6 +1823,8 @@ class _Spans:
                 continue
             if node >= self._leaves:
                 found.append(self._places[low])
+                if most is not None and len(found) > most:
+                    return None
                 continue
             middle = (low + high) // 2
             nodes.append((2 * node + 1, middle, high))
@@ -1442,16 +1832,14 @@ class _Spans:
         return found
 
 
-def _next_starts(starts: Sequence[tuple[float, int]], start: float) -> list[int]:
-    """The places of the ranges that start first after `start`, of a row's
-    (start, place)s in order: every one `_joined` could name."""
+def _next_starts(starts: Sequence[tuple[float, int]], start: float) -> tuple[int, int]:
+    """Where, among a row's (start, place)s in order, are those of the ranges that
+    start first after `start`: the index of the first and that after the last. They
+    are every one `_joined` could name."""
     first = bisect.bisect_right(starts, (start, math.inf))
-    places = []
-    for following in range(first, len(starts)):
-        if starts[following][0] != starts[first][0]:
-            break
-        places.append(starts[following][1])
-    return places
+    if first == len(starts):
+        return first, first
+    return first, bisect.bisect_right(starts, (starts[first][0], math.inf), first)
 
 
 def _qt_reads(text: str) -> bool:
