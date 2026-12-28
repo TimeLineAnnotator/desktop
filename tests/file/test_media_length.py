@@ -1282,19 +1282,23 @@ LOOKED_FOR = [
 class _MediaFileDialog(Serve):
     """The file dialog in which the person looks for the media, a stand-in, as TiLiA
     shows the system's own: noted in `person.seen` as it would show, it gives
-    `picked`, or is cancelled when that is None."""
+    `picked`, or is cancelled when that is None. `while_up`, if given, is done while
+    it is up."""
 
-    def __init__(self, person: _Person, picked: Path | None) -> None:
+    def __init__(self, person: _Person, picked: Path | None, while_up=None) -> None:
         super().__init__(
             Get.FROM_USER_MEDIA_PATH,
             (False, None) if picked is None else (True, str(picked)),
         )
         self.person = person
+        self.while_up = while_up
 
     def _callback(self, *args, **kwargs):
         self.person.seen.append(
             Shown("file dialog", "", self.person.window.isVisible(), dialogs_up())
         )
+        if self.while_up is not None:
+            self.while_up()
         return super()._callback(*args, **kwargs)
 
 
@@ -1602,6 +1606,38 @@ class TestAFileWhoseMediaIsntFoundNamedAsTiliaStarts:
         assert marker_times(second) == pytest.approx(
             [time * _Audio.LENGTH / STORED for time in times]
         )
+
+    def test_a_file_the_system_opens_while_the_file_dialog_is_up(
+        self, audio, tilia, qtui, tmp_path
+    ):
+        # The media picked once the second is open is the first's: TiLiA loads
+        # nothing into the second, and remembers nothing.
+        first = a_file_without_its_media(in_folder(tmp_path, "first"))
+        second = a_local_file(in_folder(tmp_path, "second"), length=STORED)
+        stored = stored_media_path(first)
+        window = qtui.main_window
+        opened = []
+
+        def system_opens():
+            opened.append(tilia.on_open(str(second)))
+
+        with (
+            _Person(window) as person,
+            _MediaFileDialog(person, media_to_pick(tmp_path), system_opens),
+        ):
+            open_as_tilia_starts(tilia, first)
+            window.show()
+            person.wait_for(4)
+
+        assert opened == [True]
+        assert [(seen.dialog, seen.text) for seen in person.seen] == [
+            *LOOKED_FOR,
+            ("question", scale_question(STORED, _Audio.LENGTH)),
+        ]
+        assert get(Get.MEDIA_PATH) == (second.parent / "media.mp3").as_posix()
+        assert get(Get.MEDIA_DURATION) == _Audio.LENGTH
+        document_id = tla.read(first).document_id
+        assert settings.get_media_place(document_id, stored) is None
 
     def test_closing_tilia_while_it_says_the_media_isn_t_found_asks_nothing(
         self, audio, tilia, qtui, tmp_path

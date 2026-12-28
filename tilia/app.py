@@ -212,9 +212,11 @@ class App:
             if not success:
                 return False
         answers = self._length_answers
-        self._media_to_look_for = None
-        opened = self._do_open(Path(path))
-        looking, self._media_to_look_for = self._media_to_look_for, None
+        try:
+            opened = self._do_open(Path(path))
+        finally:
+            # Noted as this file loaded, if at all: never left for another.
+            looking, self._media_to_look_for = self._media_to_look_for, None
         if not opened:
             return False
         file = self.file_manager.file
@@ -277,10 +279,7 @@ class App:
         self._length_waits = True
         try:
             loaded = self.load_media(
-                path,
-                record=False,
-                scale_timelines="keep",
-                initial_duration=looking.duration,
+                path, record=False, initial_duration=looking.duration
             )
         finally:
             self._length_waits = False
