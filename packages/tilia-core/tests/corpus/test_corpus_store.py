@@ -144,9 +144,16 @@ def test_two_reads_run_at_once_each_on_its_own_connection_and_handler(filled):
     assert s.connections == 2
 
 
-def test_a_change_waits_for_a_running_read(filled):
+def test_a_change_waits_for_a_running_read(filled, monkeypatch):
     s, next_key = filled
-    inside, go_on = threading.Event(), threading.Event()
+    inside, go_on, waits = threading.Event(), threading.Event(), threading.Event()
+    wait = s._cond.wait
+
+    def wait_and_say_so(*args, **kwargs):
+        waits.set()  # only the change waits here: the read is in already
+        return wait(*args, **kwargs)
+
+    monkeypatch.setattr(s._cond, "wait", wait_and_say_so)
 
     def read():
         with s.reading():
@@ -156,12 +163,18 @@ def test_a_change_waits_for_a_running_read(filled):
     reader = started(read)
     assert inside.wait(PATIENCE)
     change = started(lambda: s.apply([], [rows_of(next_key, "b")]))
-    change.join(0.3)
+    waited = waits.wait(PATIENCE)
+    # A change that has ended says why: what it raised, or the error apply
+    # returned.
+    failure = change.error or change.result
+    if failure is not None:
+        raise failure
+    assert waited, "the change didn't wait for the read"
     assert change.is_alive()
     assert s.generation == 1
     go_on.set()
     reader.finish()
-    change.finish()
+    assert change.finish() is None
     assert s.generation == 2
 
 
