@@ -1,13 +1,12 @@
 from __future__ import annotations
 
 import copy
-from bisect import bisect
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from tilia.exceptions import TimelineValidationError
 from tilia.requests import Get, Post, get, post, serve
 from tilia.timelines.audiowave.timeline import AudioWaveTimeline
-from tilia.timelines.base.metric_position import MetricPosition
+from tilia.timelines.base.metric_position import MetricInterval, MetricPosition
 from tilia.timelines.base.timeline import Timeline, TimelineFlag
 from tilia.timelines.beat.timeline import BeatTimeline
 from tilia.timelines.hash_timelines import hash_function
@@ -56,6 +55,8 @@ class Timelines:
             (Get.TIMELINE_BY_ATTR, self.get_timeline_by_attr),
             (Get.TIMELINES_BY_ATTR, self.get_timelines_by_attr),
             (Get.METRIC_POSITION, self.get_metric_position),
+            (Get.METRIC_END_POSITION, self.get_end_metric_position),
+            (Get.METRIC_INTERVAL, self.get_metric_interval),
         }
 
         for request, callback in SERVES:
@@ -105,10 +106,13 @@ class Timelines:
         components: dict[str, dict[str, Any]] | None = None,
         *args,
         restoring: bool = False,
+        set_up_blank: bool = True,
         **kwargs,
     ) -> Timeline:
         """With `restoring`, the timeline is one a file or an undo gives back, as
-        it was."""
+        it was. `set_up_blank=False` leaves a timeline created without components
+        empty, instead of giving it what a new one starts with (e.g. a PDF
+        timeline's marker for page 1)."""
 
         if isinstance(kind, str):
             kind = Timeline.get_class_by_name(kind)
@@ -128,7 +132,7 @@ class Timelines:
             # can't be done until timeline UI has been created
             tl.deserialize_components(components)
 
-        if hasattr(tl, "setup_blank_timeline") and not components:
+        if hasattr(tl, "setup_blank_timeline") and not components and set_up_blank:
             # For setup that needs to be done after
             # the corresponding timeline ui has
             # been created.
@@ -279,7 +283,7 @@ class Timelines:
             if TimelineFlag.NOT_EXPORTABLE not in tl.FLAGS
         ]
 
-    def serialize_timelines(self):
+    def serialize_timelines(self) -> tuple[dict, str]:
         # Sorted, so the hash doesn't depend on the order timelines were
         # created in (e.g. undoing a deletion re-adds the timeline at the end).
         state = {tl.id: tl.get_state() for tl in sorted(self)}
@@ -289,7 +293,11 @@ class Timelines:
     def deserialize_timelines(self, data: dict) -> None:
         data_copy = copy.deepcopy(data)  # so pop does not modify original data
 
-        for id, tl_data in data_copy.items():
+        # Files list timelines in id order, not in the order they are shown.
+        # Create them top to bottom, as the user would, so that the select
+        # order starts with the bottom timeline.
+        ordered = sorted(data_copy.items(), key=lambda item: item[1].get("ordinal", 0))
+        for id, tl_data in ordered:
             # We need to pop so no duplicate arguments are passed
             kind = tl_data.pop("kind")
             self.create_timeline(kind, id=id, restoring=True, **tl_data)
@@ -313,24 +321,33 @@ class Timelines:
             params = timeline_states[id].copy()
             # We need to pop so no duplicate arguments are passed
             kind = params.pop("kind")
-            self.create_timeline(kind, id=id, restoring=True, **params)
+            # As recorded: a timeline that was empty comes back empty.
+            self.create_timeline(
+                kind, id=id, restoring=True, set_up_blank=False, **params
+            )
 
     def _restore_timeline_state(self, timeline: Timeline, state: dict[str, dict]):
         # Attributes must be restored before components, as component validation
         # may depend on them (e.g. RangeTimeline checks that row_id exists in rows).
         if timeline.get_state()["hash"] != state["hash"]:
-            for attr in timeline.SERIALIZABLE:
-                value = state[attr]
-                if isinstance(value, dict):
-                    # The timeline's own, not the state's, which undo keeps.
-                    value = copy.deepcopy(value)
-                self.set_timeline_data(timeline.id, attr, value)
+            self._restore_timeline_attributes(timeline, state)
 
         if (
             timeline.component_manager is not None
             and not timeline.component_manager.matches_state(state["components"])
         ):
             timeline.component_manager.restore_state(state["components"])
+            # Some attributes follow the components, and were just changed with
+            # them (a beat timeline's measures were fitted to the beats it had
+            # before its components were restored).
+            if timeline._get_base_state()["hash"] != state["hash"]:
+                self._restore_timeline_attributes(timeline, state)
+
+    def _restore_timeline_attributes(self, timeline: Timeline, state: dict[str, dict]):
+        for attr in timeline.SERIALIZABLE:
+            # A copy: the timeline may change the value in place (a beat
+            # timeline's lists), and the state must stay as it was recorded.
+            self.set_timeline_data(timeline.id, attr, copy.deepcopy(state[attr]))
 
     def get_timeline_ids(self):
         return [tl.id for tl in self]
@@ -397,28 +414,30 @@ class Timelines:
             return None
 
     def get_metric_position(self, time: float) -> MetricPosition | None:
-        if not self.get_timelines_by_type(BeatTimeline):
-            return None
+        """The metric position of the beat nearest to `time`."""
         tl = self.get_beat_timeline_for_measure_calculation()
         if not tl:
             return None
-        beats = tl.components
-        if not beats:
+        beat_index = tl.get_nearest_beat_index(time)
+        if beat_index is None:
             return None
-        times = [beat.get_data("time") for beat in beats]
+        return tl[beat_index].metric_position
 
-        time_idx = bisect(times, time)  # returns the index where the time would go
+    def get_end_metric_position(
+        self, time: float, start: float
+    ) -> MetricPosition | None:
+        """Where a segment from `start` to `time` ends. See BeatTimeline."""
+        tl = self.get_beat_timeline_for_measure_calculation()
+        if not tl:
+            return None
+        return tl.get_end_metric_position(time, start)
 
-        if time_idx == 0:
-            closest_beat = beats[0]  # time is before first beat, get first beat
-        elif time_idx == len(beats):
-            closest_beat = beats[-1]  # time is after last beat, get last beat
-        elif abs(time - times[time_idx - 1]) <= abs(time - times[time_idx]):
-            closest_beat = beats[time_idx - 1]  # previous beat is closer
-        else:
-            closest_beat = beats[time_idx]  # next beat is closer
-
-        return closest_beat.metric_position
+    def get_metric_interval(self, start: float, end: float) -> MetricInterval | None:
+        """The metric length of a segment. See BeatTimeline."""
+        tl = self.get_beat_timeline_for_measure_calculation()
+        if not tl:
+            return None
+        return tl.get_metric_interval(start, end)
 
     def clear(self):
         for timeline in self._timelines.copy():

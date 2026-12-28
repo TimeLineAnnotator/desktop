@@ -6,8 +6,10 @@ from typing import Iterable, TypeVar
 from tilia.requests import Get, get
 from tilia.timelines.base.component import TimelineComponent
 from tilia.timelines.base.export import get_export_attributes_extended
+from tilia.timelines.base.media_bounds import is_past_media_end
 from tilia.timelines.base.metric_position import MetricInterval, MetricPosition
 from tilia.timelines.base.timeline import TimelineComponentManager
+from tilia.ui.format import format_media_times_apart
 
 T = TypeVar("T")
 
@@ -22,11 +24,9 @@ class SegmentLikeTimelineComponent(TimelineComponent):
 
     @property
     def length_metric(self) -> MetricInterval | None:
-        start_metric_position = self.start_metric_position
-        end_metric_position = self.end_metric_position
-        if not start_metric_position:
-            return None
-        return end_metric_position - start_metric_position
+        # Counted along the beat grid, not by subtracting measure numbers,
+        # which go back at repeats.
+        return get(Get.METRIC_INTERVAL, self.get_data("start"), self.get_data("end"))
 
     @property
     def length_in_measures(self) -> tuple[int, int] | None:
@@ -44,7 +44,9 @@ class SegmentLikeTimelineComponent(TimelineComponent):
 
     @property
     def end_metric_position(self) -> MetricPosition | None:
-        return get(Get.METRIC_POSITION, self.get_data("end"))
+        return get(
+            Get.METRIC_END_POSITION, self.get_data("end"), self.get_data("start")
+        )
 
     @property
     def start_measure(self) -> int | None:
@@ -92,18 +94,24 @@ class SegmentLikeTimelineComponent(TimelineComponent):
     @staticmethod
     def validate_times(start: float, end: float) -> tuple[bool, str]:
         media_duration = get(Get.MEDIA_DURATION)
-        if start > media_duration:
+        if is_past_media_end(start):
+            start_text, duration_text = format_media_times_apart(start, media_duration)
             return (
                 False,
-                f"Start time '{start}' is bigger than media time '{media_duration}'",
+                f"Start time '{start_text}' is bigger than media time '{duration_text}'",
             )
-        elif end > media_duration:
+        elif is_past_media_end(end):
+            end_text, duration_text = format_media_times_apart(end, media_duration)
             return (
                 False,
-                f"End time '{end}' is bigger than media time '{media_duration}'",
+                f"End time '{end_text}' is bigger than media time '{duration_text}'",
             )
         elif end <= start:
-            return False, f"End time '{end}' should be bigger than start time '{start}'"
+            end_text, start_text = format_media_times_apart(end, start)
+            return (
+                False,
+                f"End time '{end_text}' should be bigger than start time '{start_text}'",
+            )
         else:
             return True, ""
 

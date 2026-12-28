@@ -3,7 +3,7 @@ The test suite is written in pytest. Below are some things to keep in my mind wh
 `pip install --group testing`
 ## How to simulate interaction with the UI?
 - The `user_actions` fixture can be used to trigger actions on the UI. This is equivalent to pressing buttons on the UI. We should also check that the actions are available in the UI where we expect them.
-- The `tilia_state` fixture can be used to make certain changes to state simulating user input (e.g. `tilia_state.duration = 10`.)
+- The `tilia_state` fixture can be used to make certain changes to state simulating user input. The media length starts at 100; change it with `tilia_state.set_duration(10, scale_timelines="no")` (crop) or `"yes"` (scale). A bare `tilia_state.duration = 10` asks whether to scale whenever there is a timeline other than the slider, even an empty one, and that modal blocks the test. The mode passed to `set_duration` applies to later changes in the same test too; it goes back to prompting between tests.
 - The `press_key` and `type_string` functions can be used to simulate keyboard input.
 
 ### Modal dialogs
@@ -12,6 +12,8 @@ If a command accepts the value a dialog would ask for, pass it as an argument in
 ```python
 commands.execute("timelines.add.marker", name="Cadences")
 ```
+
+If the command doesn't take the value yet, add the argument (as `amount` in `BeatTimelineUI.on_set_amount_in_measure`, tested in `tests/ui/test_command_value_arguments.py`) instead of serving the dialog in every test that runs it.
 
 Only drive the dialog when it is what the test is about (e.g. creating a timeline through the full prompt flow, or cancelling it).
 
@@ -53,7 +55,16 @@ You will find many examples of the former in the test suite, though. Refactors a
 
 ## Use helpers in `tests.utils`
 
-Prefer existing helpers in `tests/utils.py` over inlining the same setup or assertion patterns. If you find yourself repeating a sequence across tests, add a helper rather than copy-pasting.
+Prefer existing helpers in `tests/utils.py` over inlining the same setup or assertion patterns. Search the suite before writing a new one.
+
+Don't wrap a single command in a helper. If a command takes its values as arguments, call it directly, even when the same call repeats across files:
+
+```python
+for time in range(8):
+    commands.execute("timeline.beat.add", time=time)
+```
+
+reads as plainly as an `_add_beats(range(8))`, and the reader doesn't have to look the helper up. A helper earns its place when it does more than call a command: selecting what the command acts on, computing click coordinates, setting up a dialog. Put it in `tests/utils.py` or, for one timeline kind, in `tests/ui/timelines/<kind>/interact.py` (e.g. `set_measure_number(beat_tlui, beat_index, number)`), not as a private copy in one test file.
 
 Commonly useful helpers:
 

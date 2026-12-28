@@ -7,7 +7,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "TiLiA"
-version = "0.7.4"
+version = "0.7.7"
 description = "A GUI for creating and visualizing annotations over audio and video files."
 readme = "README.md"
 requires-python = ">=3.12,<3.15"
@@ -76,6 +76,7 @@ testing = [
     "pytest>=8.0.0",
     "pytest-env>=1.1.5",
     "pytest-xdist>=3.0.0",
+    "pyyaml",  # tests/test_lint_hooks.py reads .pre-commit-config.yaml
 ]
 
 [tool.coverage.run]
@@ -132,6 +133,7 @@ tilia = [
     "../LICENSE",
     "media/player/youtube.html",
     "media/player/youtube.css",
+    "media/player/youtube.js",
     "parsers/score/svg_maker.html",
     "parsers/score/timewise_to_partwise.xsl",
     "ui/fonts/*",

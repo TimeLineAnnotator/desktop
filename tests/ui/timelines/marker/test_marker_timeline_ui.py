@@ -67,6 +67,14 @@ class TestCreateDelete:
             commands.execute("timeline.component.delete")
             assert len(marker_tlui) == 0
 
+    def test_delete_with_key(self, marker_tlui):
+        commands.execute("timeline.marker.add")
+        click_marker_ui(marker_tlui[0])
+
+        with undoable():
+            press_key("Delete")
+            assert len(marker_tlui) == 0
+
 
 class TestSetResetColor:
     TEST_COLOR = "#000000"
@@ -375,6 +383,21 @@ class TestDrag:
             drag_mouse_in_timeline_view(time_x_converter.get_x_by_time(100) + 200, 0)
             assert marker_tlui[0].get_data("time") == 100
 
+    def test_drag_does_not_select_markers_passed_over(
+        self, marker_tlui, tluis, tilia_state
+    ):
+        tilia_state.duration = 100
+        for time in (10, 20):
+            commands.execute("media.seek", time)
+            commands.execute("timeline.marker.add")
+        dragged, passed_over = marker_tlui[0], marker_tlui[1]
+
+        click_marker_ui(dragged)
+        drag_mouse_in_timeline_view(*get_marker_ui_center(passed_over))
+        drag_mouse_in_timeline_view(time_x_converter.get_x_by_time(30), 0)
+
+        assert marker_tlui.selected_elements == [dragged]
+
     def test_delete_mid_drag_does_not_leak_listener(
         self, marker_tlui, tluis, tilia_state
     ):
@@ -594,12 +617,39 @@ class TestInspect:
 
         assert qtui.is_window_open(WindowKind.INSPECT)
 
+    def test_open_inspect_menu_with_return(self, marker_tlui, tluis, qtui):
+        commands.execute("timeline.marker.add")
+
+        click_marker_ui(marker_tlui[0])
+        press_key("Return")
+
+        assert qtui.is_window_open(WindowKind.INSPECT)
+
     def test_close_inspect_menu_with_enter(self, marker_tlui, tluis, qtui):
         commands.execute("timeline.marker.add")
 
         click_marker_ui(marker_tlui[0])
         press_key("Enter")
         press_key("Enter")
+
+        assert not qtui.is_window_open(WindowKind.INSPECT)
+
+    def test_close_inspect_menu_with_return(self, marker_tlui, tluis, qtui):
+        commands.execute("timeline.marker.add")
+
+        click_marker_ui(marker_tlui[0])
+        press_key("Return")
+        press_key("Return")
+
+        assert not qtui.is_window_open(WindowKind.INSPECT)
+
+    def test_keypad_enter_doesnt_open_inspect_menu(self, marker_tlui, tluis, qtui):
+        # A keyboard's keypad Enter comes with KeypadModifier, which the main
+        # window's Enter entry doesn't match.
+        commands.execute("timeline.marker.add")
+
+        click_marker_ui(marker_tlui[0])
+        press_key("Enter", Qt.KeyboardModifier.KeypadModifier)
 
         assert not qtui.is_window_open(WindowKind.INSPECT)
 

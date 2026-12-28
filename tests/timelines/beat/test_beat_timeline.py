@@ -2,9 +2,16 @@ from unittest.mock import patch
 
 import pytest
 
-from tests.utils import undoable
+from tests.mock import ServeSequence
+from tests.ui.timelines.beat.interact import set_measure_number
+from tests.utils import import_from_csv, load_youtube_media, undoable
+from tilia.requests import Get, get
+from tilia.timelines.base.metric_position import MetricPosition
 from tilia.timelines.beat.timeline import BeatTimeline
 from tilia.ui import commands
+
+YOUTUBE_URL_A = "https://www.youtube.com/watch?v=aaaaaaaaaaa"
+YOUTUBE_URL_B = "https://www.youtube.com/watch?v=bbbbbbbbbbb"
 
 
 class TestBeatTimeline:
@@ -14,16 +21,14 @@ class TestBeatTimeline:
         assert len(beat_tlui) == 1
 
     def test_create_beat_at_negative_time_fails(self, beat_tlui):
-        commands.execute("media.seek", -10)
-        commands.execute("timeline.beat.add")
+        commands.execute("timeline.beat.add", time=-10)
         assert len(beat_tlui) == 0
 
     def test_create_beat_at_time_bigger_than_media_duration_fails(
         self, beat_tlui, tilia_state
     ):
         tilia_state.duration = 100
-        commands.execute("media.seek", 101)
-        commands.execute("timeline.beat.add")
+        commands.execute("timeline.beat.add", time=101)
         assert len(beat_tlui) == 0
 
     def test_create_beat_at_middle_updates_next_beats_is_first_in_measure(
@@ -474,14 +479,9 @@ class TestBeatTimeline:
         assert len(tilia.timelines[1]) == 11
         assert tilia.timelines[1][-1].get_data("time") == 10
 
-    @staticmethod
-    def _add_beats(times):
-        for time in times:
-            commands.execute("media.seek", time)
-            commands.execute("timeline.beat.add")
-
     def test_insert_beats_after_deleting_all_beats(self, beat_tlui):
-        self._add_beats(range(8))
+        for time in range(8):
+            commands.execute("timeline.beat.add", time=time)
 
         beat_tlui.select_all_elements()
         commands.execute("timeline.component.delete")
@@ -491,7 +491,8 @@ class TestBeatTimeline:
         assert beat_tlui.timeline.beats_in_measure == []
         assert beat_tlui.timeline.measure_numbers == []
 
-        self._add_beats(range(8))
+        for time in range(8):
+            commands.execute("timeline.beat.add", time=time)
 
         assert beat_tlui.timeline.beats_in_measure == [4, 4]
         assert [
@@ -499,7 +500,8 @@ class TestBeatTimeline:
         ] == [0, 4]
 
     def test_insert_beats_after_deleting_some_beats(self, beat_tlui):
-        self._add_beats(range(8))
+        for time in range(8):
+            commands.execute("timeline.beat.add", time=time)
 
         for element in list(beat_tlui)[4:]:
             beat_tlui.select_element(element)
@@ -507,7 +509,8 @@ class TestBeatTimeline:
 
         assert beat_tlui.timeline.beats_in_measure == [4]
 
-        self._add_beats(range(8, 12))
+        for time in range(8, 12):
+            commands.execute("timeline.beat.add", time=time)
 
         assert beat_tlui.timeline.beats_in_measure == [4, 4]
         assert [
@@ -515,7 +518,8 @@ class TestBeatTimeline:
         ] == [0, 4]
 
     def test_undo_redo_delete_all_beats(self, beat_tlui):
-        self._add_beats(range(8))
+        for time in range(8):
+            commands.execute("timeline.beat.add", time=time)
 
         beat_tlui.select_all_elements()
         with undoable():
@@ -526,7 +530,8 @@ class TestBeatTimeline:
         # whole delete-then-create pass, and reaches delete_components in the
         # middle of it. Restoring a hardcoded True here would re-enable the
         # recomputation for every beat the restore re-creates afterwards.
-        self._add_beats(range(8))
+        for time in range(8):
+            commands.execute("timeline.beat.add", time=time)
         timeline = beat_tlui.timeline
         component_manager = timeline.component_manager
 
@@ -540,7 +545,8 @@ class TestBeatTimeline:
     def test_delete_restores_the_flag_when_a_deletion_raises(self, beat_tlui):
         # Leaving the flag off would silently stop every beat created later in
         # the session from getting any measure data.
-        self._add_beats(range(8))
+        for time in range(8):
+            commands.execute("timeline.beat.add", time=time)
         timeline = beat_tlui.timeline
         component_manager = timeline.component_manager
 
@@ -575,3 +581,493 @@ class TestGetExtensionFromBeatPattern:
             [4], 3, beats_on_starting_measure=5
         )
         assert extension == [3]
+
+
+def load_beat_timeline(tls, beats_in_measure, measure_numbers, times=None):
+    """A beat timeline as TiLiA loads it from a file, with a beat every second
+    from 1 s, or at `times`."""
+    times = times or [i + 1 for i in range(sum(beats_in_measure))]
+    components = {i: {"kind": "BEAT", "time": time} for i, time in enumerate(times)}
+    return tls.create_timeline(
+        BeatTimeline,
+        components,
+        beats_in_measure=beats_in_measure,
+        measure_numbers=measure_numbers,
+    )
+
+
+class TestGetTimeByMeasureEachPass:
+    """One time for each pass through a measure, at the fraction of that pass's
+    own beats."""
+
+    def test_last_measure_between_its_beats(self, tls):
+        beat_tl = load_beat_timeline(tls, [4, 4], [1, 2])
+
+        assert beat_tl.get_time_by_measure(2, 0.5) == [7]
+        assert beat_tl.get_time_by_measure(2, 0.75) == [8]
+
+    def test_passes_with_different_beat_counts(self, tls):
+        beat_tl = load_beat_timeline(tls, [4, 4, 3, 4, 2], [1, 2, 1, 2, 3])
+
+        assert beat_tl.get_time_by_measure(1, 0.5) == [3, 10.5]
+
+    def test_passes_with_different_beat_counts_between_beats(self, tls):
+        beat_tl = load_beat_timeline(tls, [4, 4, 3, 4, 2], [1, 2, 1, 2, 3])
+
+        assert beat_tl.get_time_by_measure(1, 0.4) == pytest.approx([2.6, 10.2])
+
+    def test_fraction_between_beats_is_not_rounded(self, tls):
+        beat_tl = load_beat_timeline(tls, [3, 1], [1, 2])
+
+        assert beat_tl.get_time_by_measure(1, 0.5) == [2.5]
+
+    def test_measure_that_does_not_exist(self, tls):
+        beat_tl = load_beat_timeline(tls, [2, 2, 2, 2], [1, 2, 4, 5])
+
+        assert beat_tl.get_time_by_measure(3) == []
+        assert beat_tl.get_time_by_measure(3, 0.5) == []
+        assert beat_tl.get_time_by_measure(3, 0, True) == []
+        assert beat_tl.get_time_by_measure(6, 0, True) == []
+
+    def test_fraction_1_is_next_downbeat_only_if_next_measure_number_follows(self, tls):
+        beat_tl = load_beat_timeline(tls, [2] * 6, [1, 2, 3, 2, 3, 4])
+
+        assert beat_tl.get_time_by_measure(1, 1) == [3]
+        assert beat_tl.get_time_by_measure(3, 1) == [11]
+
+    def test_fraction_1_at_segment_end_is_end_of_each_pass(self, tls):
+        beat_tl = load_beat_timeline(tls, [2] * 6, [1, 2, 3, 2, 3, 4])
+
+        assert beat_tl.get_time_by_measure(1, 1, True) == [3]
+        assert beat_tl.get_time_by_measure(3, 1, True) == [7, 11]
+
+    def test_last_pass_lasts_past_last_beat(self, tls):
+        beat_tl = load_beat_timeline(tls, [2] * 6, [1, 2, 3, 1, 2, 1])
+
+        assert beat_tl.get_time_by_measure(1, 0.75) == [2.5, 8.5, 12.5]
+        assert beat_tl.get_time_by_measure(1, 1, True) == [3, 9, 13]
+
+    def test_segment_end_on_downbeat_includes_end_of_previous_measure(self, tls):
+        beat_tl = load_beat_timeline(tls, [2] * 6, [1, 2, 3, 1, 2, 1])
+
+        assert beat_tl.get_time_by_measure(3, 0, True) == [5, 11]
+
+    def test_segment_end_on_downbeat_after_passes_with_different_beat_counts(self, tls):
+        beat_tl = load_beat_timeline(tls, [2, 2, 2, 3, 2], [1, 2, 1, 2, 3])
+
+        assert beat_tl.get_time_by_measure(3, 0, True) == [5, 10]
+
+    def test_one_beat(self, tls):
+        beat_tl = load_beat_timeline(tls, [1], [0])
+
+        assert beat_tl.get_time_by_measure(0) == [1]
+        assert beat_tl.get_time_by_measure(0, 0, True) == [1]
+        assert beat_tl.get_time_by_measure(0, 0.5) == []
+        assert beat_tl.get_time_by_measure(0, 1) == []
+        assert beat_tl.get_time_by_measure(0, 1, True) == []
+
+    def test_fraction_that_rounds_to_1_before_a_jump(self, tls):
+        beat_tl = load_beat_timeline(tls, [2, 2, 2, 2], [1, 2, 4, 5])
+
+        assert beat_tl.get_time_by_measure(2.0, 0.9996) == []
+
+    def test_measure_number_past_the_last_measure(self, tls):
+        # Only a hand-edited or buggy file has more numbers than measures.
+        beat_tl = load_beat_timeline(tls, [2, 2], [1, 2, 3, 4])
+
+        assert beat_tl.get_time_by_measure(2, 0.5) == [4]
+        assert beat_tl.get_time_by_measure(3) == []
+        assert beat_tl.get_time_by_measure(3, 0.5) == []
+        assert beat_tl.get_time_by_measure(3, 1, True) == []
+
+    @pytest.mark.parametrize(
+        "beats_in_measure, measure_numbers, expected",
+        [
+            pytest.param(
+                [2, 2, 2], [1, 3, 1, 2], [3, 7], id="not the number just below"
+            ),
+            pytest.param(
+                [2, 2], [1, 3, 1, 4], [3], id="not a pass of the number below"
+            ),
+        ],
+    )
+    def test_segment_end_with_measure_number_past_the_last_measure(
+        self, tls, beats_in_measure, measure_numbers, expected
+    ):
+        beat_tl = load_beat_timeline(tls, beats_in_measure, measure_numbers)
+
+        assert beat_tl.get_time_by_measure(3, 0, True) == expected
+
+
+class TestLastMeasureEnd:
+    """The last beat lasts as long as the gap before it."""
+
+    def test_steady_measure(self, tls):
+        beat_tl = load_beat_timeline(tls, [4, 4], [1, 2])
+
+        assert beat_tl.get_time_by_measure(2, 1, True) == [9]
+
+    def test_measure_longer_than_the_one_before(self, tls):
+        beat_tl = load_beat_timeline(tls, [3, 4], [1, 2])
+
+        assert beat_tl.get_time_by_measure(2, 1, True) == [8]
+        assert beat_tl.get_time_by_measure(2, 0.875) == [7.5]
+
+    def test_measure_shorter_than_the_one_before(self, tls):
+        beat_tl = load_beat_timeline(tls, [2, 1], [1, 2])
+
+        assert beat_tl.get_time_by_measure(2, 1, True) == [4]
+        assert beat_tl.get_time_by_measure(2, 0.5) == [3.5]
+
+    @pytest.mark.parametrize("beats_in_last_measure", [4, 40])
+    def test_times_never_run_backwards(self, tls, beats_in_last_measure):
+        beat_tl = load_beat_timeline(tls, [2, beats_in_last_measure], [1, 2])
+
+        steps = 2 * beats_in_last_measure
+        times = [beat_tl.get_time_by_measure(2, i / steps)[0] for i in range(steps)]
+        times += beat_tl.get_time_by_measure(2, 1, True)
+
+        assert times == sorted(set(times))
+
+    def test_one_measure_of_two_beats_has_an_end(self, tls):
+        beat_tl = load_beat_timeline(tls, [2], [1])
+
+        assert beat_tl.get_time_by_measure(1, 1, True) == [3]
+        assert beat_tl.get_time_by_measure(1, 0.75) == [2.5]
+
+
+class TestLastMeasureEndsAtTheMediaEnd:
+    """A last measure's end stops at the media's end."""
+
+    def test_segment_end(self, tls, tilia_state):
+        tilia_state.duration = 4.5
+        beat_tl = load_beat_timeline(tls, [2, 2], [1, 2])
+
+        assert beat_tl.get_time_by_measure(2, 1, True) == [4.5]
+
+    def test_time_after_the_last_beat_is_interpolated_up_to_it(self, tls, tilia_state):
+        tilia_state.duration = 4.5
+        beat_tl = load_beat_timeline(tls, [2, 2], [1, 2])
+
+        assert beat_tl.get_time_by_measure(2, 0.75) == [4.25]
+
+    def test_time_up_to_the_last_beat_does_not_change(self, tls, tilia_state):
+        tilia_state.duration = 4.5
+        beat_tl = load_beat_timeline(tls, [2, 2], [1, 2])
+
+        assert beat_tl.get_time_by_measure(2, 0) == [3]
+        assert beat_tl.get_time_by_measure(2, 0.25) == [3.5]
+        assert beat_tl.get_time_by_measure(2, 0.5) == [4]
+
+    def test_end_of_the_last_pass_as_a_segment_end_on_a_downbeat(
+        self, tls, tilia_state
+    ):
+        tilia_state.duration = 6.5
+        beat_tl = load_beat_timeline(tls, [2, 2, 2], [1, 2, 1])
+
+        assert beat_tl.get_time_by_measure(2, 0, True) == [3, 6.5]
+
+    def test_end_before_the_media_end_does_not_change(self, tls, tilia_state):
+        tilia_state.duration = 10
+        beat_tl = load_beat_timeline(tls, [2, 2], [1, 2])
+
+        assert beat_tl.get_time_by_measure(2, 1, True) == [5]
+        assert beat_tl.get_time_by_measure(2, 0.75) == [4.5]
+
+    def test_end_at_the_media_end(self, tls, tilia_state):
+        tilia_state.duration = 5
+        beat_tl = load_beat_timeline(tls, [2, 2], [1, 2])
+
+        assert beat_tl.get_time_by_measure(2, 1, True) == [5]
+
+    def test_measure_before_the_last_keeps_its_end(self, tls, tilia_state):
+        tilia_state.duration = 4.5
+        beat_tl = load_beat_timeline(tls, [2, 2], [1, 2])
+
+        assert beat_tl.get_time_by_measure(1, 1, True) == [3]
+
+    def test_one_measure_of_two_beats(self, tls, tilia_state):
+        tilia_state.duration = 2.5
+        beat_tl = load_beat_timeline(tls, [2], [1])
+
+        assert beat_tl.get_time_by_measure(1, 1, True) == [2.5]
+        assert beat_tl.get_time_by_measure(1, 0.75) == [2.25]
+
+
+class TestLastMeasureNeverEndsBeforeItsLastBeat:
+    """A last measure ends at max(last beat, min(last beat + gap, media's end))."""
+
+    @staticmethod
+    def _load(tls, tilia_state, duration, beats_in_measure, measure_numbers):
+        """Loaded with the media's end on or past the last beat, as a file is, and
+        then shorter, as when a media reports a slightly shorter length: TiLiA
+        keeps the timeline as it is (DURATION_JITTER_TOLERANCE)."""
+        last_beat = sum(beats_in_measure)
+        tilia_state.duration = max(duration, last_beat)
+        beat_tl = load_beat_timeline(tls, beats_in_measure, measure_numbers)
+        tilia_state.set_duration(duration, scale_timelines="keep")
+        return beat_tl
+
+    @pytest.mark.parametrize(
+        "duration, end, at_three_quarters",
+        [(3, 3, 3), (2.5, 3, 3), (12, 4, 3.25)],
+        ids=["on the last beat", "before the last beat", "long after it"],
+    )
+    def test_end(self, tls, tilia_state, duration, end, at_three_quarters):
+        beat_tl = self._load(tls, tilia_state, duration, [3], [1])
+
+        assert beat_tl[-1].time == 3
+        assert beat_tl.get_time_by_measure(1, 0.75) == [at_three_quarters]
+        assert beat_tl.get_time_by_measure(1, 1, True) == [end]
+        assert beat_tl.get_time_by_measure(1, 1) == []
+
+    @pytest.mark.parametrize("duration", [8, 7.95, 6.5])
+    def test_times_never_run_backwards(self, tls, tilia_state, duration):
+        beat_tl = self._load(tls, tilia_state, duration, [4, 4], [1, 2])
+
+        times = [beat_tl.get_time_by_measure(2, i / 16)[0] for i in range(16)]
+        times += beat_tl.get_time_by_measure(2, 1, True)
+
+        assert times == sorted(times)
+        assert times[-1] == 8
+
+    def test_end_of_the_last_pass_as_a_segment_end_on_a_downbeat(
+        self, tls, tilia_state
+    ):
+        beat_tl = self._load(tls, tilia_state, 5.5, [2, 2, 2], [1, 2, 1])
+
+        assert beat_tl.get_time_by_measure(2, 0, True) == [3, 6]
+
+    def test_measure_before_the_last_keeps_its_end(self, tls, tilia_state):
+        beat_tl = self._load(tls, tilia_state, 3.5, [2, 2], [1, 2])
+
+        assert beat_tl.get_time_by_measure(1, 1, True) == [3]
+
+
+class TestSharedExamplesOfTheLastMeasure:
+    """TimeLineAnnotator/desktop#828 (closing taps) adds these four to the core's
+    shared examples. This branch has neither that file nor its app-side test, so
+    the cases are here, with the same beats, media, questions and answers."""
+
+    @pytest.mark.parametrize(
+        "fraction, is_segment_end, expected",
+        [(0.75, False, 5.75), (1, True, 6)],
+        ids=["past its last beat", "as a segment's end"],
+    )
+    def test_a_last_bar_that_isnt_steady(self, tls, fraction, is_segment_end, expected):
+        beat_tl = load_beat_timeline(tls, [4, 2], [1, 2], [1, 2, 3, 4, 5, 5.5])
+
+        assert beat_tl.get_time_by_measure(2, fraction, is_segment_end) == [expected]
+
+    @pytest.mark.parametrize(
+        "fraction, is_segment_end, expected",
+        [(0.75, False, 3), (1, True, 3)],
+        ids=["past it", "as a segment's end"],
+    )
+    def test_a_last_beat_at_the_medias_end(
+        self, tls, tilia_state, fraction, is_segment_end, expected
+    ):
+        tilia_state.duration = 3
+        beat_tl = load_beat_timeline(tls, [3], [1])
+
+        assert beat_tl.get_time_by_measure(1, fraction, is_segment_end) == [expected]
+
+
+class TestAddMeasureZero:
+    def test_timeline_with_no_measure_2(self, tls):
+        beat_tl = load_beat_timeline(tls, [2, 2, 2], [1, 3, 4])
+
+        assert beat_tl.add_measure_zero(0.25) == (True, "")
+
+        # A quarter of the first measure, which lasts 2 s, before its 1 s.
+        assert beat_tl[0].time == 0.5
+        assert beat_tl.measure_numbers[0] == 0
+        assert beat_tl.beats_in_measure[0] == 1
+
+    def test_first_measure_is_not_measure_1(self, tls):
+        beat_tl = load_beat_timeline(tls, [2, 2, 2], [5, 1, 2])
+
+        assert beat_tl.add_measure_zero(0.25) == (True, "")
+
+        assert beat_tl[0].time == 0.5
+        assert beat_tl.measure_numbers[0] == 0
+        assert beat_tl.beats_in_measure[0] == 1
+
+    def test_not_enough_space_before_the_first_measure(self, tls):
+        beat_tl = load_beat_timeline(tls, [2, 2, 2], [1, 3, 4])
+
+        success, _ = beat_tl.add_measure_zero(1)
+
+        assert not success
+        assert len(beat_tl) == 6
+
+
+class TestMetricPositionInLastMeasure:
+    @pytest.mark.parametrize(
+        "beat_count,expected_last_measure",
+        [
+            (9, [(3, 1)]),
+            (10, [(3, 1), (3, 2)]),
+            (11, [(3, 1), (3, 2), (3, 3)]),
+            (12, [(3, 1), (3, 2), (3, 3), (3, 4)]),
+        ],
+    )
+    def test_beats_in_last_measure_are_numbered_in_order(
+        self, beat_tlui, beat_count, expected_last_measure
+    ):
+        for time in range(beat_count):
+            commands.execute("timeline.beat.add", time=time)
+
+        positions = [
+            (b.metric_position.measure, b.metric_position.beat)
+            for b in beat_tlui.timeline
+        ]
+
+        assert positions[:8] == [(1, 1), (1, 2), (1, 3), (1, 4)] + [
+            (2, 1),
+            (2, 2),
+            (2, 3),
+            (2, 4),
+        ]
+        assert positions[8:] == expected_last_measure
+
+    def test_single_measure(self, beat_tlui):
+        for time in range(4):
+            commands.execute("timeline.beat.add", time=time)
+
+        assert [b.metric_position.beat for b in beat_tlui.timeline] == [1, 2, 3, 4]
+
+    def test_metric_fractions_of_last_measure(self, beat_tlui):
+        for time in range(12):
+            commands.execute("timeline.beat.add", time=time)
+        tl = beat_tlui.timeline
+
+        assert [tl.time_to_metric_fraction[t] for t in range(8, 12)] == [
+            3.0,
+            3.25,
+            3.5,
+            3.75,
+        ]
+        assert [tl.metric_fraction_to_time[f] for f in (3.0, 3.25, 3.5, 3.75)] == [
+            [8],
+            [9],
+            [10],
+            [11],
+        ]
+
+    def test_metric_position_request_in_last_measure(self, beat_tlui):
+        for time in range(12):
+            commands.execute("timeline.beat.add", time=time)
+
+        position = get(Get.METRIC_POSITION, 11)
+
+        assert (position.measure, position.beat) == (3, 4)
+
+    def test_last_beat_of_last_measure_after_deleting_a_beat(self, beat_tlui):
+        for time in range(13):
+            commands.execute("timeline.beat.add", time=time)
+        beat_tlui.select_element(beat_tlui[12])
+        commands.execute("timeline.component.delete")
+
+        assert [b.metric_position.beat for b in beat_tlui.timeline][8:] == [
+            1,
+            2,
+            3,
+            4,
+        ]
+
+
+class TestMetricFractionOfInterpolatedTimes:
+    """Importing by measure and fraction stores times between beats, which must
+    not outlive a change of the beats around them."""
+
+    @pytest.fixture
+    def marker_between_beats(self, beat_tlui, marker_tlui):
+        for time in range(8):
+            commands.execute("timeline.beat.add", time=time)
+        success, errors = import_from_csv(
+            "marker", "measure", "measure,fraction\n1,0.375"
+        )
+        assert success, errors
+        assert marker_tlui[0].get_data("time") == 1.5
+
+    def test_add_beat_at_interpolated_time(self, beat_tlui, marker_between_beats):
+        with undoable():
+            commands.execute("timeline.beat.add", time=1.5)
+            assert [
+                beat_tlui.timeline.get_metric_fraction_by_time(t)
+                for t in (0, 1, 1.5, 2, 3, 4, 5, 6, 7)
+            ] == [1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3]
+
+    @pytest.mark.parametrize(
+        "added,expected", [(1.2, 1.59375), (0.5, 1.625), (3.5, 1.375)]
+    )
+    def test_add_beat_elsewhere(self, beat_tlui, marker_between_beats, added, expected):
+        with undoable():
+            commands.execute("timeline.beat.add", time=added)
+            fraction = beat_tlui.timeline.get_metric_fraction_by_time(1.5)
+            assert fraction == pytest.approx(expected)
+
+
+class TestCrop:
+    # 24 beats at 0..23 s in 4/4, cropped to 10.5 s: beats 0..10 remain, the
+    # last of three measures holding three of them.
+    CROPPED_LENGTH = 10.5
+
+    def test_recalculates_measures(self, beat_tlui, tilia_state):
+        for time in range(24):
+            commands.execute("timeline.beat.add", time=time)
+        tilia_state.set_duration(self.CROPPED_LENGTH, scale_timelines="no")
+
+        beat_tl = beat_tlui.timeline
+        assert len(beat_tl) == 11
+        assert beat_tl.beats_in_measure == [4, 4, 3]
+        assert beat_tl.measure_numbers == [1, 2, 3]
+        assert beat_tl.beats_that_start_measures == [0, 4, 8]
+        assert [b.get_data("is_first_in_measure") for b in beat_tl].count(True) == 3
+
+    def test_updates_metric_positions(self, beat_tlui, tilia_state):
+        for time in range(24):
+            commands.execute("timeline.beat.add", time=time)
+        tilia_state.set_duration(self.CROPPED_LENGTH, scale_timelines="no")
+
+        beat_tl = beat_tlui.timeline
+        # The last measure now has three beats, not four.
+        assert beat_tl[9].metric_position == MetricPosition(3, 2, 3)
+        assert list(beat_tl.time_to_metric_fraction) == list(range(11))
+        assert beat_tl.time_to_metric_fraction[9] == 3.333
+        # Halfway from the last measure's first beat to its second.
+        assert beat_tl.get_metric_fraction_by_time(8.5) == pytest.approx(3.1665)
+
+    def test_drops_forced_display_of_deleted_measures(self, beat_tlui, tilia_state):
+        for time in range(24):
+            commands.execute("timeline.beat.add", time=time)
+        set_measure_number(beat_tlui, 20, 50)
+        assert beat_tlui.timeline.measures_to_force_display == [5]
+
+        tilia_state.set_duration(self.CROPPED_LENGTH, scale_timelines="no")
+
+        assert beat_tlui.timeline.measures_to_force_display == []
+        assert beat_tlui.timeline.measure_numbers == [1, 2, 3]
+
+    def test_undo_and_redo(self, tilia, tilia_state, beat_tlui):
+        load_youtube_media(YOUTUBE_URL_A)
+        tilia_state.set_duration(100, scale_timelines="no")
+        for time in range(24):
+            commands.execute("timeline.beat.add", time=time)
+
+        with undoable():
+            load_youtube_media(YOUTUBE_URL_B)
+            with ServeSequence(Get.FROM_USER_YES_OR_NO, [False, True]):
+                # Like the YouTube engine's answer, which arrives after
+                # load_media returns.
+                tilia.player.on_media_duration_available(
+                    self.CROPPED_LENGTH, requested_video_id=tilia.player.video_id
+                )
+            assert len(beat_tlui) == 11
+
+        assert beat_tlui.timeline.beats_in_measure == [4, 4, 3]
+
+        commands.execute("edit.undo")
+        assert len(beat_tlui) == 24
+        assert beat_tlui.timeline.beats_in_measure == [4] * 6

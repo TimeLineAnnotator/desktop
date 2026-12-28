@@ -5,7 +5,13 @@ import traceback
 from collections.abc import Callable
 from typing import NoReturn
 
-from PySide6.QtCore import QEvent, QtMsgType, qInstallMessageHandler
+from PySide6.QtCore import (
+    QEvent,
+    QLoggingCategory,
+    QTimer,
+    QtMsgType,
+    qInstallMessageHandler,
+)
 from PySide6.QtWidgets import QApplication
 
 import tilia.errors
@@ -14,10 +20,12 @@ from tilia.app import App
 from tilia.clipboard import Clipboard
 from tilia.constants import FILE_EXTENSION
 from tilia.dirs import setup_dirs
+from tilia.exceptions import NoReplyToRequest
 from tilia.file.autosave import AutoSaver
 from tilia.file.file_manager import FileManager
 from tilia.log import logger
 from tilia.media.player import QtAudioPlayer
+from tilia.requests import Get, get
 from tilia.undo_manager import UndoManager
 
 app = None
@@ -52,6 +60,27 @@ QT_LOG_NOISE_PATTERNS = (
 )
 
 
+# Info-level chatter from Qt's FFmpeg media backend, switched off by default:
+# - "qt.multimedia.ffmpeg.mediadataholder": while its info level is enabled,
+#   Qt has FFmpeg dump the layout of every media file it opens ("Input #0,
+#   mp3, from ...") straight to stderr, bypassing handle_qt_log_message.
+# - "qt.multimedia.ffmpeg": logs the FFmpeg version when the first player is
+#   created.
+# Only the info level is disabled, so warnings and errors still get through.
+# The QT_LOGGING_RULES and QT_LOGGING_CONF environment variables take
+# precedence over these rules, so the output can still be turned back on.
+QT_LOGGING_RULES = "\n".join(
+    [
+        "qt.multimedia.ffmpeg.info=false",
+        "qt.multimedia.ffmpeg.mediadataholder.info=false",
+    ]
+)
+
+
+def set_qt_logging_rules() -> None:
+    QLoggingCategory.setFilterRules(QT_LOGGING_RULES)
+
+
 def handle_qt_log_message(type, context, msg):
     f_msg = f"[{type.name}] {context.file}:{context.line} - {msg}"
     if type == QtMsgType.QtFatalMsg:
@@ -69,27 +98,55 @@ def handle_qt_log_message(type, context, msg):
 
 
 class PendingFileOpen:
-    """Buffers a file path until a callback is registered to receive it.
+    """Holds a file path until a callback is registered to receive it, and
+    while TiLiA is busy (see QtUI.is_busy). A path that arrives while another
+    waits replaces it.
 
     Split out from TiliaApplication so it is testable without constructing a
     QApplication (only one may exist per process).
     """
 
+    RETRY_INTERVAL_MS = 100
+
     def __init__(self):
         self._pending: str | None = None
         self._callback: Callable[[str], None] | None = None
+        # Made when first needed: this object exists before the QApplication.
+        self._retry: QTimer | None = None
 
     def handle(self, path: str) -> None:
-        if self._callback:
-            self._callback(path)
-        else:
-            self._pending = path
+        self._pending = path
+        self._deliver()
 
     def set_callback(self, callback: Callable[[str], None]) -> None:
         self._callback = callback
-        if self._pending is not None:
-            callback(self._pending)
-            self._pending = None
+        self._deliver()
+
+    def _deliver(self) -> None:
+        if self._pending is None or self._callback is None:
+            return
+        if _is_busy():
+            # The event arrives inside what keeps TiLiA busy: a dialog, an
+            # operation, an event loop. Opened now, the file would be the one
+            # that the rest of it then changes.
+            self._retry_later()
+            return
+        path, self._pending = self._pending, None
+        self._callback(path)
+
+    def _retry_later(self) -> None:
+        if self._retry is None:
+            self._retry = QTimer(singleShot=True, interval=self.RETRY_INTERVAL_MS)
+            self._retry.timeout.connect(self._deliver)
+        if not self._retry.isActive():
+            self._retry.start()
+
+
+def _is_busy() -> bool:
+    try:
+        return get(Get.IS_BUSY)
+    except NoReplyToRequest:
+        return False  # Nothing to wait for, as in the CLI.
 
 
 class TiliaApplication(QApplication):
@@ -100,7 +157,9 @@ class TiliaApplication(QApplication):
     Qt's Cocoa platform plugin turns into a QFileOpenEvent on the application
     object. On a cold launch this event can arrive as soon as the QApplication
     is constructed, before boot() has built the App/UI to hand it to, so it is
-    buffered until set_file_open_callback is called.
+    buffered until set_file_open_callback is called. It also waits while
+    TiLiA is busy, with a dialog on screen for example, and is handed on once
+    TiLiA is idle again.
     """
 
     def __init__(self, argv):
@@ -128,8 +187,7 @@ def boot():
     args = setup_parser()
     setup_dirs()
     logger.setup()
-    q_application = TiliaApplication(sys.argv)
-    qInstallMessageHandler(handle_qt_log_message)
+    q_application = setup_qt_application()
     global app, ui
     app = setup_logic()
     ui = setup_ui(q_application, args.user_interface)
@@ -151,6 +209,13 @@ def boot():
     app.setup_file()
 
     ui.launch()
+
+
+def setup_qt_application() -> TiliaApplication:
+    q_application = TiliaApplication(sys.argv)
+    set_qt_logging_rules()
+    qInstallMessageHandler(handle_qt_log_message)
+    return q_application
 
 
 def setup_parser():

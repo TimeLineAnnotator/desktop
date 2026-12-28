@@ -4,6 +4,7 @@ import functools
 from typing import Any
 
 from tilia.requests import Post, post
+from tilia.settings import settings
 from tilia.timelines.base.component import (
     PointLikeTimelineComponent,
     SegmentLikeTimelineComponent,
@@ -89,9 +90,15 @@ class ScoreTimeline(Timeline):
         self,
         svg_data: str = "",
         viewer_beat_x: dict[float, float] = None,
+        height: int | None = None,
         **kwargs,
     ):
-        super().__init__(**kwargs)
+        # Before score timelines had a default height, TiLiA saved them with 1,
+        # which the validator refuses. That was no one's choice, so a height the
+        # validator refuses gets the default, as if none was given.
+        if height is not None and not self.validators["height"](height):
+            height = None
+        super().__init__(height=height, **kwargs)
 
         self.validators = self.validators | {
             "svg_data": validate_string,
@@ -99,6 +106,11 @@ class ScoreTimeline(Timeline):
         }
         self._viewer_beat_x = viewer_beat_x or {}
         self.svg_data = svg_data
+
+    @property
+    def default_height(self) -> int:
+        # The view takes its height from the staves it has.
+        return settings.get("score_timeline", "default_height")
 
     @property
     def svg_data(self):

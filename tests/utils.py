@@ -2,15 +2,19 @@ import importlib.util
 from contextlib import contextmanager
 from pathlib import Path
 from pprint import pformat
-from typing import Callable
-from unittest.mock import patch
+from typing import Callable, Literal
+from unittest.mock import mock_open, patch
 
 from PySide6.QtCore import QVariantAnimation
 from PySide6.QtGui import QAction
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QMenu, QToolButton, QWidgetAction
 
-from tests.mock import patch_ask_for_string_dialog, patch_file_dialog
+from tests.mock import (
+    patch_ask_for_string_dialog,
+    patch_file_dialog,
+    patch_yes_or_no_dialog,
+)
 from tilia.requests import Get, Post, get, post
 from tilia.ui import commands
 from tilia.ui.commands import CommandQAction
@@ -260,3 +264,33 @@ def save_and_reopen(tmp_path, filename: str = "test") -> None:
     file_path = save_tilia_to_tmp_path(tmp_path, filename)
     post(Post.APP_CLEAR)
     commands.execute("file.open", path=file_path)
+
+
+def import_from_csv(
+    kind: str, by: Literal["time", "measure"], data: str
+) -> tuple[bool, list[str]]:
+    """Runs `timelines.import.<kind>` on the CSV text `data`, answering the
+    import's dialogs: `by` time or measure, the file to open, and "yes" to
+    overwriting a timeline that isn't empty. Returns the command's success
+    and the error lines the import displays. Wrap the call in `undoable()`
+    to check undo and redo."""
+    # Tests often set up state without commands, so record it to undo to.
+    post(Post.APP_STATE_RECORD, "test state")
+    errors: list[str] = []
+
+    def capture(_error_kind, message):
+        errors.extend(message.split("\n"))
+
+    with (
+        patch(
+            "tilia.ui.timelines.collection.import_."
+            "_get_by_time_or_by_measure_from_user",
+            return_value=(True, by),
+        ),
+        patch_file_dialog(True, ["import.csv"]),
+        patch_yes_or_no_dialog(True),
+        patch("builtins.open", mock_open(read_data=data)),
+        patch("tilia.errors.display", side_effect=capture),
+    ):
+        success = commands.execute(f"timelines.import.{kind}")
+    return success, errors

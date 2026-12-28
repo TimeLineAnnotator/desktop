@@ -2,6 +2,7 @@ from typing import Callable
 
 import tilia.ui.strings
 import tilia.ui.timelines.copy_paste
+from tilia.log import logger
 from tilia.requests import Get, Post, get, listen, post
 from tilia.settings import settings
 from tilia.timelines.component_kinds import ComponentKind
@@ -38,6 +39,15 @@ class HierarchyTimelineUI(TimelineUI):
     ELEMENT_CLASS = HierarchyUI
     ACCEPTS_HORIZONTAL_ARROWS = True
     ACCEPTS_VERTICAL_ARROWS = True
+    ARROW_TEXTS = {
+        **TimelineUI.ARROW_TEXTS,
+        "up": "Select the parent",
+        "down": "Select the first child",
+    }
+    CTRL_ARROW_COMMANDS = {
+        "up": "timeline.hierarchy.increase_level",
+        "down": "timeline.hierarchy.decrease_level",
+    }
     MIN_MARGIN = 10
     timeline_class = HierarchyTimeline
     menu_class = HierarchyMenu
@@ -263,12 +273,10 @@ class HierarchyTimelineUI(TimelineUI):
         HierarchyTimelineUIKeyPressManager(self).on_vertical_arrow_press(arrow)
 
     def on_ctrl_vertical_arrow_press(self, direction: str) -> None:
-        cmd = (
-            "timeline.hierarchy.increase_level"
-            if direction == "up"
-            else "timeline.hierarchy.decrease_level"
-        )
-        commands.execute(cmd)
+        if (command := self.CTRL_ARROW_COMMANDS.get(direction)) is None:
+            logger.error("HierarchyTimelineUI: invalid vertical arrow %r.", direction)
+            return
+        commands.execute(command)
 
     def get_max_hierarchy_height(self):
         # An empty timeline still needs room for level-1 units.
@@ -464,11 +472,19 @@ class HierarchyTimelineUI(TimelineUI):
 
     @with_elements
     def on_export_audio(self, elements: list[HierarchyUI]) -> bool:
-        for elm in elements:
+        if len(elements) == 1:
             commands.execute(
                 "media.export_audio",
-                segment_name=elm.full_name,
-                start_time=elm.get_data("start"),
-                end_time=elm.get_data("end"),
+                segment_name=elements[0].full_name,
+                start_time=elements[0].get_data("start"),
+                end_time=elements[0].get_data("end"),
+            )
+        else:
+            commands.execute(
+                "media.export_audio.many",
+                segments=[
+                    (elm.full_name, elm.get_data("start"), elm.get_data("end"))
+                    for elm in sorted(elements, key=lambda e: e.tl_component)
+                ],
             )
         return False

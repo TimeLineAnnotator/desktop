@@ -6,12 +6,13 @@ import string
 from typing import Any
 
 import tilia.errors
-from tilia.requests import Get, Post, get, post
+from tilia.requests import Post, post
 from tilia.settings import settings
 from tilia.timelines.base.component.segmentlike import (
     crop_segmentlike,
     scale_segmentlike,
 )
+from tilia.timelines.base.media_bounds import is_past_media_end
 from tilia.timelines.base.timeline import (
     Timeline,
     TimelineComponentManager,
@@ -63,8 +64,7 @@ class RangeTLComponentManager(TimelineComponentManager):
         if start >= end:
             return False, "Start time must be before end time."
 
-        media_duration = get(Get.MEDIA_DURATION)
-        if start < 0 or end > media_duration:
+        if start < 0 or is_past_media_end(end):
             return False, "Range is outside media bounds."
 
         pre_start = kwargs.get("pre_start")
@@ -72,7 +72,7 @@ class RangeTLComponentManager(TimelineComponentManager):
             return False, "pre_start is outside media bounds."
 
         post_end = kwargs.get("post_end")
-        if post_end is not None and post_end > media_duration:
+        if post_end is not None and is_past_media_end(post_end):
             return False, "post_end is outside media bounds."
 
         return True, ""
@@ -326,9 +326,15 @@ class RangeTimeline(Timeline):
         *args,
         rows: list[dict] | None = None,
         default_row_height: int | None = None,
+        height: int | None = None,
         **kwargs,
     ):
-        super().__init__(*args, **kwargs)
+        # Before range timelines had a default height, TiLiA saved them with 1,
+        # which the validator refuses. That was no one's choice, so a height the
+        # validator refuses gets the default, as if none was given.
+        if height is not None and not self.validators["height"](height):
+            height = None
+        super().__init__(*args, height=height, **kwargs)
 
         if rows is None:
             rows = []
@@ -340,6 +346,14 @@ class RangeTimeline(Timeline):
 
         self.rows = _rows
         self.default_row_height = default_row_height
+
+    @property
+    def default_height(self) -> int:
+        # What a new range timeline shows: one row, and the margin below it.
+        # The view takes its height from the rows it has.
+        return settings.get("range_timeline", "default_row_height") + settings.get(
+            "range_timeline", "bottom_margin"
+        )
 
     @property
     def default_color(self) -> str:

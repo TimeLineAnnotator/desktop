@@ -2,6 +2,8 @@ import os
 from pathlib import Path
 from unittest.mock import mock_open, patch
 
+import pytest
+
 from tests.parsers.csv.common import assert_in_errors
 from tilia.parsers.csv.hierarchy import (
     import_by_measure,
@@ -210,4 +212,167 @@ def test_component_creation_fail_reason_gets_into_errors(
             Path(),
         )
 
-    assert_in_errors("101", errors)
+    assert_in_errors("01:41.0", errors)
+
+
+def test_end_just_past_the_media_end_is_told_apart_from_it(
+    hierarchy_tl, beat_tlui, tilia_state
+):
+    # Both round to '01:40.0'.
+    tilia_state.set_duration(100, scale_timelines="no")
+    data = "start,end,level\n0,100.04,1"
+
+    with patch("builtins.open", mock_open(read_data=data)):
+        success, errors = import_by_time(hierarchy_tl, Path())
+
+    assert errors == ["End time '01:40.04' is bigger than media time '01:40.00'"]
+
+
+def _four_beats_two_to_a_measure(beat_tlui, tilia_state):
+    tilia_state.set_duration(4, scale_timelines="no")
+    beat_tl = beat_tlui.timeline
+    beat_tl.beat_pattern = [2]
+    for t in (1, 2, 3, 4):
+        beat_tlui.create_beat(time=t)
+    beat_tl.recalculate_measures()
+    return beat_tl
+
+
+@pytest.mark.timeout(10)
+def test_hierarchy_by_measure_with_start_equal_to_end_is_reported(
+    beat_tlui, hierarchy_tlui, tilia_state
+):
+    # A last measure ends on the media's end, so this row starts and ends at 4.
+    beat_tl = _four_beats_two_to_a_measure(beat_tlui, tilia_state)
+    data = "start,end,start_fraction,end_fraction,level\n2,2,0.75,1,1"
+
+    with patch("builtins.open", mock_open(read_data=data)):
+        success, errors = import_by_measure(hierarchy_tlui.timeline, beat_tl, Path())
+
+    assert success
+    assert len(hierarchy_tlui.timeline) == 0
+    assert len(errors) == 1
+    assert "should be bigger than start time" in errors[0]
+
+
+@pytest.mark.timeout(10)
+def test_hierarchy_by_measure_with_start_after_end_is_not_reported(
+    beat_tlui, hierarchy_tlui, tilia_state
+):
+    beat_tl = _four_beats_two_to_a_measure(beat_tlui, tilia_state)
+    data = "start,end,level\n2,1,1"
+
+    with patch("builtins.open", mock_open(read_data=data)):
+        success, errors = import_by_measure(hierarchy_tlui.timeline, beat_tl, Path())
+
+    assert success
+    assert len(hierarchy_tlui.timeline) == 0
+    assert errors == []
+
+
+@pytest.mark.timeout(10)
+def test_hierarchy_by_measure_rows_around_a_start_equal_to_end_are_imported(
+    beat_tlui, hierarchy_tlui, tilia_state
+):
+    beat_tl = _four_beats_two_to_a_measure(beat_tlui, tilia_state)
+    data = "start,end,start_fraction,end_fraction,level\n1,2,0,0,1\n2,2,0.75,1,1\n2,2,0,0.5,2"
+
+    with patch("builtins.open", mock_open(read_data=data)):
+        success, errors = import_by_measure(hierarchy_tlui.timeline, beat_tl, Path())
+
+    assert success
+    assert len(errors) == 1
+    assert sorted((h.start, h.end) for h in hierarchy_tlui.timeline) == [
+        (1, 3),
+        (3, 4),
+    ]
+
+
+@pytest.mark.timeout(10)
+def test_hierarchy_by_measure_repeated_measure_with_several_passes(
+    beat_tlui, hierarchy_tlui, tilia_state
+):
+    tilia_state.set_duration(8, scale_timelines="no")
+    beat_tl = beat_tlui.timeline
+    beat_tl.beat_pattern = [2]
+    for t in range(1, 7):
+        beat_tlui.create_beat(time=t)
+    beat_tl.recalculate_measures()
+    beat_tl.set_data("measure_numbers", [1, 2, 1])
+    data = "start,end,level\n1,2,1"
+
+    with patch("builtins.open", mock_open(read_data=data)):
+        success, errors = import_by_measure(hierarchy_tlui.timeline, beat_tl, Path())
+
+    assert success
+    assert errors == []
+    assert sorted((h.start, h.end) for h in hierarchy_tlui.timeline) == [
+        (1, 3),
+        (5, 7),
+    ]
+
+
+def _measures_numbered(beat_tlui, tilia_state, numbers):
+    # Two beats to a measure, a beat every second from 1 s.
+    tilia_state.set_duration(2 * len(numbers), scale_timelines="no")
+    beat_tl = beat_tlui.timeline
+    beat_tl.beat_pattern = [2]
+    for t in range(1, 2 * len(numbers) + 1):
+        beat_tlui.create_beat(time=t)
+    beat_tl.recalculate_measures()
+    beat_tl.set_data("measure_numbers", numbers)
+    return beat_tl
+
+
+@pytest.mark.timeout(10)
+@pytest.mark.parametrize(
+    "numbers, row, expected_errors, expected",
+    [
+        # An end at the start's time is passed over for the next end.
+        ([1, 2, 3, 4, 1, 2, 5], "3,2,0,1", 0, [(5, 13)]),
+        ([1, 2, 1, 2, 3], "2,1,0,1", 0, [(3, 7)]),
+        ([1, 2, 3, 2, 4], "3,3,0,0", 0, [(5, 9)]),
+        # Several starts and several ends.
+        ([1, 2, 1, 2], "1,2,0,1", 0, [(1, 5), (5, 8)]),
+        # No end remains: the row has no length.
+        ([1, 2, 3, 4], "4,4,0.75,1", 1, []),
+        ([1, 2, 3, 4], "4,4,0,0", 1, []),
+        # A start after every end.
+        ([1, 2, 3], "3,1,0,0", 0, []),
+        ([1, 2, 1, 2], "2,1,0,0", 0, [(3, 5)]),
+    ],
+)
+def test_hierarchy_by_measure_passes_over_an_end_at_the_start(
+    beat_tlui, hierarchy_tlui, tilia_state, numbers, row, expected_errors, expected
+):
+    beat_tl = _measures_numbered(beat_tlui, tilia_state, numbers)
+    data = f"start,end,start_fraction,end_fraction,level\n{row},1"
+
+    with patch("builtins.open", mock_open(read_data=data)):
+        success, errors = import_by_measure(hierarchy_tlui.timeline, beat_tl, Path())
+
+    assert success
+    assert len(errors) == expected_errors
+    assert sorted((h.start, h.end) for h in hierarchy_tlui.timeline) == expected
+
+
+@pytest.mark.timeout(10)
+def test_hierarchy_by_measure_rows_around_a_row_with_no_length(
+    beat_tlui, hierarchy_tlui, tilia_state
+):
+    beat_tl = _measures_numbered(beat_tlui, tilia_state, [1, 2, 3, 2, 4])
+    data = (
+        "start,end,start_fraction,end_fraction,level\n"
+        "1,2,0,0,1\n3,3,0,0,1\n4,4,0,0,2\n3,2,0,1,3"
+    )
+
+    with patch("builtins.open", mock_open(read_data=data)):
+        success, errors = import_by_measure(hierarchy_tlui.timeline, beat_tl, Path())
+
+    assert success
+    assert len(errors) == 1
+    assert sorted((h.start, h.end) for h in hierarchy_tlui.timeline) == [
+        (1, 3),
+        (5, 9),
+        (5, 9),
+    ]

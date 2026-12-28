@@ -13,9 +13,10 @@ from tests.utils import (
 )
 from tilia.parsers.csv.hierarchy import import_by_measure, import_by_time
 from tilia.requests import Get, Post, get, post
+from tilia.timelines.hierarchy.timeline import HierarchyTimeline
 from tilia.ui import commands
 from tilia.ui.coords import time_x_converter
-from tilia.ui.timelines.hierarchy import HierarchyTimelineUI, HierarchyUI
+from tilia.ui.timelines.hierarchy import HierarchyUI
 from tilia.ui.timelines.hierarchy.drag import DRAG_PROXIMITY_LIMIT
 from tilia.ui.windows import WindowKind
 
@@ -592,6 +593,24 @@ class TestDoubleClick:
         mock.assert_not_called()
 
 
+class TestInspectorTimes:
+    @pytest.fixture(autouse=True)
+    def close_inspector(self):
+        yield
+        post(Post.WINDOW_CLOSE, WindowKind.INSPECT)
+
+    def test_a_start_before_zero_is_shown_with_a_minus_sign(self, qtui, tlui):
+        commands.execute("timeline.hierarchy.add", start=-0.5, end=2, level=1)
+        hui = tlui[0]
+        assert hui.get_data("start") == -0.5
+        tlui.select_element(hui)
+        commands.execute("timeline.element.inspect")
+        inspector = qtui._windows[WindowKind.INSPECT]
+
+        start_and_end = inspector.field_name_to_widgets["Start / end"][1]
+        assert start_and_end.text() == "-00:00.5 / 00:02.0"
+
+
 class TestFieldInspectorEdit:
     @pytest.fixture(autouse=True)
     def close_inspector(self):
@@ -618,7 +637,7 @@ class TestFieldInspectorEdit:
         assert hui.full_name.endswith("new label")
 
         save_and_reopen(tmp_path)
-        reloaded_tlui = [t for t in tluis if isinstance(t, HierarchyTimelineUI)][0]
+        reloaded_tlui = tluis.get_timeline_uis_by_type(HierarchyTimeline)[0]
         assert reloaded_tlui[0].get_data("label") == "new label"
 
     @staticmethod
@@ -640,7 +659,7 @@ class TestFieldInspectorEdit:
         self, qtui, tluis, tmp_path
     ):
         open_old_file(tmp_path)
-        reloaded_tlui = [t for t in tluis if isinstance(t, HierarchyTimelineUI)][0]
+        reloaded_tlui = tluis.get_timeline_uis_by_type(HierarchyTimeline)[0]
         hui = reloaded_tlui[0]
 
         inspector = self.open_inspector_for(reloaded_tlui, hui, qtui)
@@ -661,7 +680,7 @@ class TestFieldInspectorEdit:
         assert hui.comments_icon.isVisible()
 
         save_and_reopen(tmp_path)
-        reloaded_tlui = [t for t in tluis if isinstance(t, HierarchyTimelineUI)][0]
+        reloaded_tlui = tluis.get_timeline_uis_by_type(HierarchyTimeline)[0]
         reloaded_hui = reloaded_tlui[0]
         assert reloaded_hui.get_data("comments") == "some comments"
         assert reloaded_hui.comments_icon.isVisible()
@@ -721,7 +740,7 @@ class TestFormalAttrsAreGone:
     ):
         open_old_file(tmp_path)
 
-        reloaded_tlui = [t for t in tluis if isinstance(t, HierarchyTimelineUI)][0]
+        reloaded_tlui = tluis.get_timeline_uis_by_type(HierarchyTimeline)[0]
         assert reloaded_tlui[0].get_data("label") == "kept"
         assert_has_no_formal_attrs(reloaded_tlui.timeline[0])
         assert not tilia.is_file_modified()

@@ -1,6 +1,6 @@
 from tests.ui.timelines.interact import (
     click_timeline_ui_element_body,
-    click_timeline_ui_view,
+    click_timeline_ui_item,
 )
 from tilia.ui.coords import time_x_converter
 
@@ -10,37 +10,23 @@ def click_range_ui(element, button="left", modifier=None, double=False):
 
 
 def click_start_handle(element):
-    click_timeline_ui_view(element.timeline_ui.view, "left", 0, 0, element.start_handle)
+    click_timeline_ui_item(element, element.start_handle)
 
 
 def click_end_handle(element):
-    click_timeline_ui_view(element.timeline_ui.view, "left", 0, 0, element.end_handle)
+    click_timeline_ui_item(element, element.end_handle)
 
 
 def click_join_separator(element):
-    click_timeline_ui_view(
-        element.timeline_ui.view, "left", 0, 0, element.join_separator
-    )
+    click_timeline_ui_item(element, element.join_separator)
 
 
 def click_pre_start_handle(element):
-    click_timeline_ui_view(
-        element.timeline_ui.view,
-        "left",
-        0,
-        0,
-        element.pre_start_handle.vertical_line,
-    )
+    click_timeline_ui_item(element, element.pre_start_handle.vertical_line)
 
 
 def click_post_end_handle(element):
-    click_timeline_ui_view(
-        element.timeline_ui.view,
-        "left",
-        0,
-        0,
-        element.post_end_handle.vertical_line,
-    )
+    click_timeline_ui_item(element, element.post_end_handle.vertical_line)
 
 
 def get_range_ui_center(element):

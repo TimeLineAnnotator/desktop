@@ -7,6 +7,8 @@ TiLiA (TimeLine Annotator) is a GUI for producing and displaying complex annotat
 
 TiLiA allows users to annotate media files primarily through timelines of various types. Each one provides different tools and enables specific annotations and visualizations. Currently, there are eight types of timelines, but many more are planned.
 
+[Download](https://github.com/TimeLineAnnotator/desktop/releases/latest) · [Documentation](https://tilia-app.com/help/) · [Video tutorials](https://www.youtube.com/@tilia-app) · [Online platform](https://tilia-app.com) · [Contributing](./CONTRIBUTING.md)
+
 <p align="center">
   <img src="docs/img/tilia-desktop.png" width="600" alt="TiLiA desktop interface" >
 </p>
@@ -22,12 +24,12 @@ Here are some examples of TiLiA visualizations:
 ## Current features
 - 8 kinds of timelines
     - AudioWave: visualize audio files through bars that represent changes in amplitude
-    - Beat: beat and measure markers with support for numbering
-    - Harmony: Roman numeral and letter symbol labels using a specialized font, including proper display of inversion numerals, quality symbols and applied chords
-    - Hierarchy: nested and levelled units organized in arbitrarily complex hierarchical structures
-    - Marker: simple, labelled markers to indicate discrete events
+    - [Beat](https://tilia-app.com/help/beat-tl): beat and measure markers with support for numbering
+    - [Harmony](https://tilia-app.com/help/harmony-tl): Roman numeral and letter symbol labels using a specialized font, including proper display of inversion numerals, quality symbols and applied chords
+    - [Hierarchy](https://tilia-app.com/help/hierarchy-tl): nested and levelled units organized in arbitrarily complex hierarchical structures
+    - [Marker](https://tilia-app.com/help/marker-tl): simple, labelled markers to indicate discrete events
     - PDF: visualize PDF files synced to playback
-    - Range: labelled time-span bars for non-hierarchical annotations
+    - [Range](https://tilia-app.com/help/range-tl): labelled time-span bars for non-hierarchical annotations
     - Score: visualize music scores in custom, to-scale notation or conventional engraving
 - Controlling playback by clicking on timeline units
 - Multiple attributes linked to each timeline unit
@@ -39,12 +41,17 @@ Here are some examples of TiLiA visualizations:
 - Toggling of timeline visibility
 - Export of audio segments based on analysis
 - Import timeline data from CSV files
+- Export timeline data to JSON files
 - Command-line interface (see the CLI [help page](docs/cli-tutorial.md) for more information)
+
+## Keyboard shortcuts
+
+[![TiLiA's keyboard shortcuts](docs/img/shortcuts.svg)](docs/img/shortcuts.svg)
+
+This sheet is made from TiLiA's code and updated whenever the shortcuts change. The same shortcuts are listed as [text](docs/shortcuts.md).
 
 ## TiLiA binaries
 TiLiA has built binaries for Windows, macOS and Linux. [Download the latest release](https://github.com/TimeLineAnnotator/desktop/releases/latest).
-
-Tutorials on how to use TiLiA can be found on our [website](https://tilia-app.com/help/) and in these [videos](https://www.youtube.com/@tilia-app).
 
 ## TiLiA from source
 
@@ -107,6 +114,12 @@ tilia-ui --user-interface cli
 TiLiA uses [Nuitka](https://nuitka.net/) to build binaries.
 Note that the binaries will be for the platform you are building on, as `Nuitka` supports no cross-compilation.
 
+Building needs a few things that running from source does not:
+- **Python 3.12 or 3.13.** The pinned Nuitka version cannot compile TiLiA on Python 3.14, so the build script stops early there.
+- **pip 25.1 or newer**, for the `--group` option below (`python -m pip install --upgrade pip`).
+- **A C compiler.** On macOS, install the Xcode command line tools (`xcode-select --install`); on Linux, `gcc`. On Windows, Nuitka uses Visual Studio's compiler (MSVC) if it finds a version recent enough for your Python, and otherwise downloads one ([Zig](https://ziglang.org/)) by itself, without asking. An older Visual Studio 2022 install can count as not recent enough.
+
+Then:
 - After cloning TiLiA, install TiLiA's run and build dependencies with:
 ```
 pip install -e packages/tilia-core
@@ -114,11 +127,24 @@ pip install -e . --group build
 ```
 - To build a stand-alone executable, run the script:
 ```
-python scripts/deploy.py [ref_name] [os_type]
+python scripts/deploy.py
 ```
-> Note: `ref_name` and `os_type` are arbitrary strings that do not affect the build outcome.
 
-The executable will be found in the `build/[os_type]/exe` folder in the project directory.
+The app will be found in `build/[os_type]/exe`, where `os_type` is `windows`, `macos-silicon`, `macos-intel` or `ubuntu` (used for every Linux distribution): `tilia.dist/TiLiA.exe` on Windows, `tilia.dist/TiLiA` on Linux and a `.app` bundle on macOS.
+The script prints the path when it finishes.
+
+> Note: `deploy.py` also accepts two optional arguments, `python scripts/deploy.py [ref_name] [os_type]`, which the release workflow uses to name its uploads. They do not change the build, and `os_type` must match the machine you are building on. Run `python scripts/deploy.py --help` for details.
+
+#### Installers
+If Velopack's `vpk` command is on your `PATH`, the script also packs the app into an installer (`Setup.exe` on Windows, `.pkg` on macOS, an AppImage on Linux) in `build/[os_type]/velopack`. Without it, this step is skipped. You only need it if you want an installer.
+To get `vpk`, install the [.NET SDK](https://dotnet.microsoft.com/download) (version 10; recent `vpk` versions refuse .NET 8), then run:
+```
+dotnet tool install -g vpk --prerelease
+```
+
+#### Platform notes
+- **Linux:** if the build or the built app reports missing system libraries, `scripts/linux-setup.sh` installs the ones our CI uses (Debian/Ubuntu, via `sudo apt-get`).
+- **macOS on Intel:** build with Python from [python.org](https://www.python.org/downloads/macos/), not Homebrew's. Homebrew installs into `/usr/local` on Intel Macs, and its OpenSSL there can make Nuitka fail with `problem with dependency scan of '/usr/local/lib/libcrypto.dylib'` ([Nuitka#2853](https://github.com/Nuitka/Nuitka/issues/2853)). Our CI works around this by uninstalling Homebrew's `openssl@3` before building, which you may not want to do on your own machine, since other Homebrew packages depend on it.
 
 ## Planned features
 

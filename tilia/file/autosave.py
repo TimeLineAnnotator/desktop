@@ -7,6 +7,12 @@ from typing import Callable
 
 import tilia.constants
 from tilia import dirs
+from tilia.filenames import (
+    MAX_FILENAME_BYTES,
+    UNSAFE_FILENAME_CHARACTERS,
+    cut_to_length,
+    utf8_length,
+)
 from tilia.log import logger
 from tilia.requests import Get, get
 from tilia.settings import settings
@@ -56,12 +62,18 @@ class AutoSaver:
         return not are_tilia_data_equal(self._last_autosave_data, self.get_app_state())
 
 
-def autosave(document: tla.Document) -> Path:
+def autosave(document: tla.Document) -> Path | None:
     """Writes `document` through the core into the autosaves folder, and returns the
-    path written. It must be a copy of the open one (`OpenDocument.copy_for_writing`):
-    a write makes the document it is given follow the file written."""
-    make_room_for_new_autosave()
+    path written, or None, logged, when that path isn't in the folder. It must be
+    a copy of the open one (`OpenDocument.copy_for_writing`): a write makes the
+    document it is given follow the file written."""
     autosave_path = get_autosave_path()
+    if not is_in_autosaves_folder(autosave_path):
+        logger.error(
+            f"Autosave failed: {autosave_path} is not in the autosaves folder."
+        )
+        return None
+    make_room_for_new_autosave()
     tla.write(autosave_path, document)
     logger.debug(f"Autosave: {autosave_path}")
     return autosave_path
@@ -71,10 +83,21 @@ def get_autosave_path():
     return Path(dirs.autosaves_path, get_autosave_filename())
 
 
-def get_autosave_filename():
-    title = get(Get.MEDIA_TITLE)
+def is_in_autosaves_folder(path: Path) -> bool:
+    """Whether `path` names a file directly inside the autosaves folder, once
+    both are resolved."""
+    return Path(path).resolve().parent == Path(dirs.autosaves_path).resolve()
+
+
+def get_autosave_filename() -> str:
+    """The date and the file's title. A character a file name can't hold
+    becomes "_", and a title too long for the name is cut to fit."""
+    title = UNSAFE_FILENAME_CHARACTERS.sub("_", str(get(Get.MEDIA_TITLE)))
     date = datetime.now().strftime("%Y-%m-%d_%H%M%S")
-    return f"{date}_{title}.{tilia.constants.FILE_EXTENSION}"
+    start = f"{date}_"
+    end = f".{tilia.constants.FILE_EXTENSION}"
+    room = MAX_FILENAME_BYTES - utf8_length(start) - utf8_length(end)
+    return start + cut_to_length(title, room) + end
 
 
 def get_autosaves_paths() -> list[str]:

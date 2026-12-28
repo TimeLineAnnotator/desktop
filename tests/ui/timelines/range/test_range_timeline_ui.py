@@ -9,6 +9,7 @@ import tilia.errors
 from tests.mock import Serve
 from tests.ui.timelines.interact import (
     click_timeline_ui,
+    click_timeline_ui_item,
     click_timeline_ui_view,
     drag_mouse_in_timeline_view,
     press_key,
@@ -20,6 +21,7 @@ from tests.ui.timelines.range.interact import (
     click_pre_start_handle,
     click_range_ui,
     click_start_handle,
+    get_range_ui_center,
 )
 from tests.utils import (
     assert_timeline_ui_update,
@@ -36,6 +38,7 @@ from tests.utils import (
 )
 from tilia.requests import Get, Post, get, post
 from tilia.settings import settings
+from tilia.timelines.range.timeline import RangeTimeline
 from tilia.ui import commands
 from tilia.ui.commands import get_qaction
 from tilia.ui.coords import time_x_converter
@@ -630,7 +633,7 @@ class TestJoinRanges:
         save_and_reopen(tmp_path)
 
         loaded = tluis[1]
-        click_end_handle(loaded[0])
+        click_join_separator(loaded[0])
         drag_mouse_in_timeline_view(time_x_converter.get_x_by_time(15), 0)
         assert loaded[0].get_data("end") == 15
         assert loaded[1].get_data("start") == 15
@@ -737,7 +740,8 @@ class TestRangeLabel:
 
 class TestJoinedDrag:
     def test_drag_end_of_left_range_moves_partner_start(self, range_tlui, tilia_state):
-        r1, r2 = add_and_join_ranges(range_tlui, [(10, 20), (20, 30)])
+        # The handles overlap, and the one of the range added last is on top.
+        r1, r2 = add_and_join_ranges(range_tlui, [(20, 30), (10, 20)])
 
         click_end_handle(r1)
         drag_mouse_in_timeline_view(time_x_converter.get_x_by_time(15), 0)
@@ -757,17 +761,19 @@ class TestJoinedDrag:
     ):
         r1, r2 = add_and_join_ranges(range_tlui, [(10, 20), (20, 30)])
 
-        click_end_handle(r1)
+        click_join_separator(r1)
         drag_mouse_in_timeline_view(time_x_converter.get_x_by_time(0), 0)
-        assert r1.get_data("end") > r1.get_data("start")
+        # Just past the start of r1, at 10.
+        assert 10 < r1.get_data("end") < 11
         assert r2.get_data("start") == r1.get_data("end")
 
     def test_drag_joined_edge_clamped_at_right_range_end(self, range_tlui, tilia_state):
         r1, r2 = add_and_join_ranges(range_tlui, [(10, 20), (20, 30)])
 
-        click_end_handle(r1)
+        click_join_separator(r1)
         drag_mouse_in_timeline_view(time_x_converter.get_x_by_time(50), 0)
-        assert r2.get_data("start") < r2.get_data("end")
+        # Just before the end of r2, at 30.
+        assert 29 < r2.get_data("start") < 30
         assert r1.get_data("end") == r2.get_data("start")
 
     def test_drag_unjoined_handle_after_separate_works_normally(
@@ -839,7 +845,8 @@ class TestJoinedHandleVisibility:
         # the body underneath, starting a selection box instead of a drag.
         r1, r2 = add_and_join_ranges(range_tlui, [(10, 20), (20, 30)])
 
-        click_end_handle(r1)
+        # Next to the separator, r2's handle is on top of r1's.
+        click_start_handle(r2)
         drag_mouse_in_timeline_view(time_x_converter.get_x_by_time(15), 0)
         # Drag succeeded only if both edges moved together.
         assert r1.get_data("end") == 15
@@ -1810,7 +1817,7 @@ class TestTimelineContextMenu:
         commands.execute("timelines.add.range", name="B")
         commands.execute("timelines.add.range", name="C")
         ranges = sorted(
-            (t for t in tluis if isinstance(t, RangeTimelineUI)),
+            tluis.get_timeline_uis_by_type(RangeTimeline),
             key=lambda t: t.get_data("ordinal"),
         )
         # The middle timeline can move both up and down.
@@ -2245,7 +2252,7 @@ class TestMultipleRangeTimelines:
 
         # Slider + 2 range timelines
         assert len(tluis) == 3
-        loaded = [t for t in tluis if isinstance(t, RangeTimelineUI)]
+        loaded = tluis.get_timeline_uis_by_type(RangeTimeline)
         loaded_a = next(t for t in loaded if t.get_data("name") == "A")
         loaded_b = next(t for t in loaded if t.get_data("name") == "B")
 
@@ -2657,6 +2664,26 @@ class TestDragHandle:
         click_fn(r)
         drag_mouse_in_timeline_view(time_x_converter.get_x_by_time(target_time), 0)
         assert r.get_data("start") < r.get_data("end")
+
+
+class TestDragDoesNotSelect:
+    @pytest.mark.parametrize(
+        "click_fn",
+        [
+            pytest.param(click_end_handle, id="end-handle"),
+            pytest.param(click_start_handle, id="start-handle"),
+            pytest.param(click_range_ui, id="body"),
+        ],
+    )
+    def test_ranges_passed_over_are_not_selected(self, range_tlui, click_fn):
+        commands.execute("timeline.range.add_range", start=20, end=40)
+        commands.execute("timeline.range.add_range", start=60, end=80)
+        dragged, passed_over = range_tlui[0], range_tlui[1]
+        click_fn(dragged)
+
+        drag_mouse_in_timeline_view(*get_range_ui_center(passed_over))
+
+        assert passed_over not in range_tlui.selected_elements
 
 
 class TestRowDeletionGuard:
@@ -3170,7 +3197,7 @@ class TestPreStartPostEnd:
 
         save_and_reopen(tmp_path)
 
-        new_tlui = next(t for t in tluis if isinstance(t, RangeTimelineUI))
+        new_tlui = tluis.get_timeline_uis_by_type(RangeTimeline)[0]
         rng = list(new_tlui)[0]
         assert rng.get_data("pre_start") == 7.0
         assert rng.get_data("post_end") == 25.0
@@ -3427,7 +3454,7 @@ class TestMergeRanges:
 
         save_and_reopen(tmp_path)
 
-        new_tlui = next(t for t in tluis if isinstance(t, RangeTimelineUI))
+        new_tlui = tluis.get_timeline_uis_by_type(RangeTimeline)[0]
         assert len(new_tlui) == 1
         loaded = list(new_tlui)[0]
         assert loaded.get_data("label") == f"alpha{sep}beta{sep}gamma"
@@ -3633,7 +3660,7 @@ class TestPerRowHeight:
 
         save_and_reopen(tmp_path)
 
-        new_tlui = next(t for t in tluis if isinstance(t, RangeTimelineUI))
+        new_tlui = tluis.get_timeline_uis_by_type(RangeTimeline)[0]
         assert new_tlui.timeline.rows[1].height == 80
         post(Post.TIMELINE_VIEW_LEFT_BUTTON_RELEASE)
 
@@ -3731,7 +3758,7 @@ class TestLabelAlignment:
         # Two independent range timelines should reflect the same setting.
         commands.execute("timelines.add.range", name="A")
         commands.execute("timelines.add.range", name="B")
-        ranges = [t for t in tluis if isinstance(t, RangeTimelineUI)]
+        ranges = tluis.get_timeline_uis_by_type(RangeTimeline)
         assert len(ranges) == 2
         self._set_alignment("right")
         assert ranges[0].label_alignment == "right"
@@ -4011,7 +4038,7 @@ class TestCommentsIndicator:
         commands.execute("timeline.range.add_range", start=0, end=10)
         elem = range_tlui[0]
         range_tlui.timeline.set_component_data(elem.id, "comments", "note")
-        click_timeline_ui_view(range_tlui.view, "left", 0, 0, elem.comments_icon)
+        click_timeline_ui_item(elem, elem.comments_icon)
         assert elem.is_selected()
 
     def test_dragging_icon_moves_range(self, range_tlui, tilia_state):
@@ -4022,7 +4049,7 @@ class TestCommentsIndicator:
         commands.execute("timeline.range.add_range", start=20, end=40)
         elem = range_tlui[0]
         range_tlui.timeline.set_component_data(elem.id, "comments", "note")
-        click_timeline_ui_view(range_tlui.view, "left", 0, 0, elem.comments_icon)
+        click_timeline_ui_item(elem, elem.comments_icon)
         center_x = time_x_converter.get_x_by_time(30)
         target_x = time_x_converter.get_x_by_time(60)
         drag_mouse_in_timeline_view(center_x, 0, release=False)
@@ -4101,7 +4128,7 @@ class TestSharedShortcuts:
     ):
         tilia_state.duration = 100
         commands.execute("timeline.range.add_range", start=0, end=30)
-        self._add_hierarchy(hierarchy_tlui, 0, 30, 1)
+        commands.execute("timeline.hierarchy.add", start=0, end=30, level=1)
         # Ctrl-click on empty space bumps range to the top of select order
         # without disturbing the (empty) selection state.
         click_timeline_ui(range_tlui, time=20, modifier="ctrl")
@@ -4117,7 +4144,7 @@ class TestSharedShortcuts:
     ):
         tilia_state.duration = 100
         commands.execute("timeline.range.add_range", start=0, end=30)
-        self._add_hierarchy(hierarchy_tlui, 0, 30, 1)
+        commands.execute("timeline.hierarchy.add", start=0, end=30, level=1)
         click_timeline_ui(hierarchy_tlui, time=20, modifier="ctrl")
         self._seek(15)
 
@@ -4130,15 +4157,16 @@ class TestSharedShortcuts:
         self, range_tlui, hierarchy_tlui, tluis, tilia_state
     ):
         tilia_state.duration = 100
-        a = self._add_range(range_tlui, 0, 10)
-        b = self._add_range(range_tlui, 20, 30)
+        commands.execute("timeline.range.add_range", start=0, end=10)
+        commands.execute("timeline.range.add_range", start=20, end=30)
+        a, b = range_tlui[0], range_tlui[1]
         range_tlui.select_element(a)
         range_tlui.select_element(b)
 
-        h1 = self._add_hierarchy(hierarchy_tlui, 0, 10, 1)
-        h2 = self._add_hierarchy(hierarchy_tlui, 10, 20, 1)
-        hierarchy_tlui.select_element(h1)
-        hierarchy_tlui.select_element(h2)
+        commands.execute("timeline.hierarchy.add", start=0, end=10, level=1)
+        commands.execute("timeline.hierarchy.add", start=10, end=20, level=1)
+        hierarchy_tlui.select_element(hierarchy_tlui[0])
+        hierarchy_tlui.select_element(hierarchy_tlui[1])
 
         click_timeline_ui(range_tlui, time=15, modifier="ctrl")
 
@@ -4151,15 +4179,16 @@ class TestSharedShortcuts:
         self, range_tlui, hierarchy_tlui, tluis, tilia_state
     ):
         tilia_state.duration = 100
-        a = self._add_range(range_tlui, 0, 10)
-        b = self._add_range(range_tlui, 20, 30)
+        commands.execute("timeline.range.add_range", start=0, end=10)
+        commands.execute("timeline.range.add_range", start=20, end=30)
+        a, b = range_tlui[0], range_tlui[1]
         range_tlui.select_element(a)
         range_tlui.select_element(b)
 
-        h1 = self._add_hierarchy(hierarchy_tlui, 0, 10, 1)
-        h2 = self._add_hierarchy(hierarchy_tlui, 10, 20, 1)
-        hierarchy_tlui.select_element(h1)
-        hierarchy_tlui.select_element(h2)
+        commands.execute("timeline.hierarchy.add", start=0, end=10, level=1)
+        commands.execute("timeline.hierarchy.add", start=10, end=20, level=1)
+        hierarchy_tlui.select_element(hierarchy_tlui[0])
+        hierarchy_tlui.select_element(hierarchy_tlui[1])
 
         click_timeline_ui(hierarchy_tlui, time=25, modifier="ctrl")
 
@@ -4172,8 +4201,8 @@ class TestSharedShortcuts:
         self, range_tlui, hierarchy_tlui, tilia_state, tilia_errors
     ):
         tilia_state.duration = 100
-        self._add_range(range_tlui, 0, 10)
-        self._add_hierarchy(hierarchy_tlui, 0, 10, 1)
+        commands.execute("timeline.range.add_range", start=0, end=10)
+        commands.execute("timeline.hierarchy.add", start=0, end=10, level=1)
         self._seek(5)
 
         press_key("s")
@@ -4199,7 +4228,7 @@ class TestSharedShortcuts:
         # resolve between two actions on one kind) — surface an error and
         # don't silently dispatch to whichever name happens to come first.
         tilia_state.duration = 100
-        self._add_range(range_tlui, 0, 10)
+        commands.execute("timeline.range.add_range", start=0, end=10)
 
         post(
             Post.SHARED_SHORTCUT_FIRED,
@@ -4247,13 +4276,3 @@ class TestSharedShortcuts:
         join_action = get_qaction("timeline.range.join_ranges")
         assert join_action.shortcut() == QKeySequence("j")
         assert "\t" not in join_action.text()
-
-    @staticmethod
-    def _add_range(range_tlui, start, end):
-        commands.execute("timeline.range.add_range", start=start, end=end)
-        return range_tlui[len(range_tlui) - 1]
-
-    @staticmethod
-    def _add_hierarchy(hierarchy_tlui, start, end, level):
-        commands.execute("timeline.hierarchy.add", start=start, end=end, level=level)
-        return hierarchy_tlui[len(hierarchy_tlui) - 1]

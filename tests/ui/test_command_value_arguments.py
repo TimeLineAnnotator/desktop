@@ -37,6 +37,29 @@ class TestSetAmountInMeasure:
         assert beat_tlui.timeline.beats_in_measure == [4, 4]
 
 
+class TestSetMeasureNumber:
+    @pytest.fixture(autouse=True)
+    def _two_measures(self, beat_tlui):
+        beat_tlui.timeline.beat_pattern = [4]
+        for time in range(8):
+            commands.execute("timeline.beat.add", time=time)
+        beat_tlui.select_element(beat_tlui[4])
+
+    def test_takes_the_number_as_an_argument(self, beat_tlui):
+        with patch.object(QInputDialog, "getInt") as dialog, undoable():
+            commands.execute("timeline.beat.set_measure_number", number=10)
+
+        dialog.assert_not_called()
+        assert beat_tlui.timeline.measure_numbers[:2] == [1, 10]
+
+    def test_refuses_a_number_the_dialog_would_not_accept(self, beat_tlui):
+        with patch.object(QInputDialog, "getInt") as dialog:
+            commands.execute("timeline.beat.set_measure_number", number=-1)
+
+        dialog.assert_not_called()
+        assert beat_tlui.timeline.measure_numbers[:2] == [1, 2]
+
+
 class TestAddPreStartAndPostEnd:
     @pytest.fixture(autouse=True)
     def _unit(self, hierarchy_tlui, tilia_state):

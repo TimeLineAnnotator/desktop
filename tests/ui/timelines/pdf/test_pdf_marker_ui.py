@@ -5,10 +5,10 @@ import pytest
 
 from tests.utils import save_and_reopen, undoable
 from tilia.requests import Post, post
+from tilia.timelines.pdf.timeline import PdfTimeline
 from tilia.ui import commands
 from tilia.ui.format import format_media_time
 from tilia.ui.qtui import QtUI
-from tilia.ui.timelines.pdf import PdfTimelineUI
 from tilia.ui.windows import WindowKind
 from tilia.ui.windows.inspect import Inspect
 
@@ -84,6 +84,6 @@ class TestPageNumberInspectorEdit:
         assert pdf_tlui[0].label.toPlainText() == "3"
 
         save_and_reopen(tmp_path)
-        reloaded_tlui = [t for t in tluis if isinstance(t, PdfTimelineUI)][0]
+        reloaded_tlui = tluis.get_timeline_uis_by_type(PdfTimeline)[0]
         assert reloaded_tlui[0].get_data("page_number") == 3
         assert reloaded_tlui[0].label.toPlainText() == "3"

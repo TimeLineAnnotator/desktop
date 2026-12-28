@@ -1,6 +1,7 @@
 import json
+import shutil
 import sys
-from pathlib import WindowsPath
+from pathlib import Path, WindowsPath
 from random import randint
 from unittest.mock import mock_open, patch
 
@@ -14,11 +15,19 @@ from tests.mock import (
     patch_yes_no_or_cancel_mb,
     patch_yes_or_no_dialog,
 )
-from tests.utils import load_local_media
+from tests.utils import (
+    EXAMPLE_YOUTUBE_URL,
+    load_local_media,
+    load_youtube_media,
+    save_tilia_to_tmp_path,
+)
+from tilia.file import autosave
 from tilia.file.file_manager import FileManager
 from tilia.file.media_metadata import MediaMetadata
 from tilia.file.open_document import OpenDocument
+from tilia.media.player import QtAudioPlayer
 from tilia.requests import Get, Post, get, post
+from tilia.timelines.marker.timeline import MarkerTimeline
 from tilia.ui import commands
 
 
@@ -252,3 +261,275 @@ class TestFileManager:
         assert tilia.file_manager.file.media_metadata[
             "title"
         ] == MediaMetadata.REQUIRED_FIELDS.get("title")
+
+
+HASH_KEYS = {"hash", "components_hash", "timelines_hash"}
+
+
+def find_hash_keys(data, path=()):
+    """Returns the path to every hash key in `data`, at any depth."""
+    found = []
+    if isinstance(data, dict):
+        for key, value in data.items():
+            if key in HASH_KEYS:
+                found.append((*path, key))
+            found += find_hash_keys(value, (*path, key))
+    elif isinstance(data, list):
+        for index, value in enumerate(data):
+            found += find_hash_keys(value, (*path, index))
+    return found
+
+
+class TestHashesAreNotSaved:
+    def test_saved_file_has_no_hashes(self, tilia, marker_tlui, tmp_path):
+        commands.execute("timeline.marker.add")
+        file_path = save_tilia_to_tmp_path(tmp_path)
+
+        with open(file_path, encoding="utf-8") as f:
+            data = json.load(f)
+
+        marker_tl_data = data["timelines"][str(marker_tlui.id)]
+        assert len(marker_tl_data["components"]) == 1
+        assert find_hash_keys(data) == []
+
+    @staticmethod
+    def save_and_reopen_checking_no_hashes(tmp_path):
+        file_path = save_tilia_to_tmp_path(tmp_path)
+        with open(file_path, encoding="utf-8") as f:
+            assert find_hash_keys(json.load(f)) == []
+        post(Post.APP_CLEAR)
+        commands.execute("file.open", path=file_path)
+
+    def test_file_without_hashes_reopens_unmodified(self, tilia, marker_tlui, tmp_path):
+        commands.execute("timeline.marker.add")
+        self.save_and_reopen_checking_no_hashes(tmp_path)
+
+        assert not get(Get.IS_FILE_MODIFIED)
+
+    def test_change_after_reopening_file_without_hashes_is_detected(
+        self, tilia, tls, marker_tlui, tmp_path
+    ):
+        self.save_and_reopen_checking_no_hashes(tmp_path)
+        commands.execute("timeline.marker.add")
+
+        assert get(Get.IS_FILE_MODIFIED)
+
+
+PLUGIN_DATA = {"some_plugin": {"setting": 1}}
+
+
+def save_with_extra_top_level_keys(tmp_path, **keys) -> str:
+    """Saves the current state and adds `keys` to the file's top level.
+
+    The current version never writes keys it doesn't know, so they have to be
+    added by hand to stand in for a file from a newer version or another tool.
+    """
+    file_path = save_tilia_to_tmp_path(tmp_path)
+    with open(file_path, encoding="utf-8") as f:
+        data = json.load(f)
+    data.update(keys)
+    with open(file_path, "w", encoding="utf-8") as f:
+        json.dump(data, f)
+    return file_path
+
+
+class TestUnknownTopLevelKeys:
+    def test_file_opens(self, tilia, tls, marker_tlui, tmp_path):
+        commands.execute("timeline.marker.add")
+        file_path = save_with_extra_top_level_keys(tmp_path, _plugin_data=PLUGIN_DATA)
+        post(Post.APP_CLEAR)
+
+        commands.execute("file.open", path=file_path)
+
+        assert len(tls.get_timelines_by_type(MarkerTimeline)[0]) == 1
+
+    def test_user_is_warned_once_naming_the_keys(
+        self, tilia, marker_tlui, tmp_path, tilia_errors
+    ):
+        file_path = save_with_extra_top_level_keys(
+            tmp_path, _plugin_data=PLUGIN_DATA, other_key=2
+        )
+        post(Post.APP_CLEAR)
+
+        commands.execute("file.open", path=file_path)
+
+        assert len(tilia_errors.errors) == 1
+        tilia_errors.assert_in_error_message("'_plugin_data'")
+        tilia_errors.assert_in_error_message("'other_key'")
+
+    def test_no_warning_without_unknown_keys(
+        self, tilia, marker_tlui, tmp_path, tilia_errors
+    ):
+        file_path = save_tilia_to_tmp_path(tmp_path)
+        post(Post.APP_CLEAR)
+
+        commands.execute("file.open", path=file_path)
+
+        tilia_errors.assert_no_error()
+
+    def test_file_is_not_modified_after_opening(self, tilia, marker_tlui, tmp_path):
+        file_path = save_with_extra_top_level_keys(tmp_path, _plugin_data=PLUGIN_DATA)
+        post(Post.APP_CLEAR)
+
+        commands.execute("file.open", path=file_path)
+
+        assert not get(Get.IS_FILE_MODIFIED)
+
+    def test_runtime_only_field_name_on_disk_is_treated_as_unknown(
+        self, tilia, marker_tlui, tmp_path, tilia_errors
+    ):
+        file_path = save_with_extra_top_level_keys(tmp_path, unknown_timelines={"x": 1})
+        post(Post.APP_CLEAR)
+
+        commands.execute("file.open", path=file_path)
+
+        tilia_errors.assert_in_error_message("'unknown_timelines'")
+        assert tilia.file_manager.file.unknown_timelines == {}
+
+
+class TestOtherMediaIsAnUnsavedChange:
+    """Loading other media is an unsaved change, as any other, whether it is as long
+    as the media the file had or not: closing TiLiA, a new file and opening another
+    file ask to save it. An undo back to the saved media is no change."""
+
+    # take1 is the media the file stores; take2 is as long, take3 is longer.
+    LENGTHS = {"take1.mp3": 180.0, "take2.mp3": 180.0, "take3.mp3": 200.0}
+
+    @pytest.fixture(autouse=True)
+    def a_player_that_reports_their_lengths(self):
+        def load(player, media_path):
+            # As Qt's player does, once the media has loaded.
+            player.on_media_duration_available(self.LENGTHS[Path(media_path).name])
+            return True
+
+        with patch.object(QtAudioPlayer, "_engine_load_media", load):
+            yield
+
+    @pytest.fixture
+    def takes(self, tmp_path) -> Path:
+        """The folder the media is in."""
+        for name in self.LENGTHS:
+            shutil.copy(EXAMPLE_MEDIA_PATH, tmp_path / name)
+        return tmp_path
+
+    @pytest.fixture
+    def piece(self, qtui, tilia, tls, takes) -> str:
+        """piece.tla, open, which stores take1.mp3, 3:00 long."""
+        load_local_media((takes / "take1.mp3").as_posix())
+        path = save_tilia_to_tmp_path(takes, "piece")
+        commands.execute("file.open", path)
+        assert Path(get(Get.MEDIA_PATH)) == takes / "take1.mp3"
+        assert not tilia.is_file_modified()
+        return path
+
+    @staticmethod
+    def media_stored_in(path: str) -> Path:
+        """The media the file opens with."""
+        post(Post.APP_CLEAR)
+        commands.execute("file.open", path)
+        return Path(get(Get.MEDIA_PATH))
+
+    def test_closing_tilia_asks_to_save_it(self, piece, takes):
+        load_local_media((takes / "take2.mp3").as_posix())
+
+        with (
+            Serve(Get.FROM_USER_SHOULD_SAVE_CHANGES, (True, True)) as asked,
+            PatchPost("tilia.app", Post.UI_EXIT) as exit_mock,
+        ):
+            commands.execute("tilia.close")
+
+        assert asked.called
+        exit_mock.assert_called()
+        assert self.media_stored_in(piece) == takes / "take2.mp3"
+
+    def test_a_new_file_asks_to_save_it(self, piece, takes):
+        load_local_media((takes / "take2.mp3").as_posix())
+
+        with Serve(Get.FROM_USER_SHOULD_SAVE_CHANGES, (True, True)) as asked:
+            commands.execute("file.new")
+
+        assert asked.called
+        assert self.media_stored_in(piece) == takes / "take2.mp3"
+
+    def test_opening_another_file_asks_to_save_it(self, piece, tilia, takes):
+        load_local_media((takes / "take2.mp3").as_posix())
+
+        with Serve(Get.FROM_USER_SHOULD_SAVE_CHANGES, (False, False)) as asked:
+            commands.execute("file.open", piece)
+
+        assert asked.called
+        # Cancelled: the file is still open, with its change.
+        assert Path(get(Get.MEDIA_PATH)) == takes / "take2.mp3"
+        assert tilia.is_file_modified()
+
+    @pytest.mark.parametrize(
+        "take", ["take2.mp3", "take3.mp3"], ids=["as long", "longer"]
+    )
+    def test_reads_as_modified_until_undone(self, piece, tilia, takes, take):
+        load_local_media((takes / take).as_posix())
+
+        assert tilia.is_file_modified()
+        commands.execute("edit.undo")
+        assert Path(get(Get.MEDIA_PATH)) == takes / "take1.mp3"
+        assert not tilia.is_file_modified()
+        commands.execute("edit.redo")
+        assert tilia.is_file_modified()
+
+    def test_a_youtube_link_is_one_before_its_length_is_known(self, piece, tilia):
+        def loads_it(player, url, **_):
+            # What YouTube's player does at once: its length comes later, if at all.
+            player.on_media_load_done(url, 0.0, 0.0)
+            return True, player
+
+        with patch("tilia.app.load_media", side_effect=loads_it):
+            load_youtube_media(EXAMPLE_YOUTUBE_URL)
+
+        assert get(Get.MEDIA_PATH) == EXAMPLE_YOUTUBE_URL
+        assert tilia.is_file_modified()
+        commands.execute("edit.undo")
+        assert not tilia.is_file_modified()
+
+    def test_an_undo_once_it_is_saved_is_a_change(self, piece, tilia, takes):
+        load_local_media((takes / "take2.mp3").as_posix())
+        commands.execute("file.save")
+        assert not tilia.is_file_modified()
+
+        commands.execute("edit.undo")
+
+        assert tilia.is_file_modified()
+
+    def test_an_undo_back_to_no_media_is_no_change(self, qtui, tilia, tls, takes):
+        path = save_tilia_to_tmp_path(takes, "piece")
+        commands.execute("file.open", path)
+        load_local_media((takes / "take1.mp3").as_posix())
+        assert tilia.is_file_modified()
+
+        commands.execute("edit.undo")
+
+        assert get(Get.MEDIA_PATH) == ""
+        assert not tilia.is_file_modified()
+
+    @pytest.mark.parametrize("spelt", [Path.as_posix, str], ids=["posix", "system"])
+    def test_the_same_media_again_is_no_change(self, piece, tilia, takes, spelt):
+        load_local_media(spelt(takes / "take1.mp3"))
+
+        assert not tilia.is_file_modified()
+
+    @pytest.mark.parametrize("spelt", [Path.as_posix, str], ids=["posix", "system"])
+    def test_saved_it_is_no_change(self, piece, tilia, takes, spelt):
+        load_local_media(spelt(takes / "take2.mp3"))
+
+        commands.execute("file.save")
+
+        assert not tilia.is_file_modified()
+
+    def test_needs_an_autosave(self, piece, tilia, takes):
+        with patch.object(autosave.settings, "get", return_value=0):
+            # No thread: nothing is autosaved here.
+            saver = autosave.AutoSaver(tilia.get_app_state)
+        saver._last_autosave_data = tilia.get_app_state()
+        assert not saver.needs_auto_save()
+
+        load_local_media((takes / "take2.mp3").as_posix())
+
+        assert saver.needs_auto_save()

@@ -178,12 +178,12 @@ class TesttimelinesChangeWhileOpen:
         mt.list_widget.setCurrentRow(1)
         QTest.mouseClick(mt.up_button, Qt.MouseButton.LeftButton)
 
-    def test_timeline_is_deleted_after_reordering(self, tluis, uncaught):
+    def test_timeline_is_deleted_after_reordering(self, tls, tluis, uncaught):
         commands.execute("timelines.add.marker", name="First")
         commands.execute("timelines.add.marker", name="Second")
         with manage_timelines() as mt:
             self.move_second_timeline_up(mt)
-            first = next(tlui for tlui in tluis if tlui.get_data("name") == "First")
+            first = tluis.get_timeline_ui(tls.get_timeline_by_attr("name", "First").id)
             commands.execute("timeline.delete", first, confirm=False)
 
             assert uncaught == []

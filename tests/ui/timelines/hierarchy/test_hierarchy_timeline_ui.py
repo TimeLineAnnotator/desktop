@@ -1,19 +1,37 @@
 from copy import deepcopy
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+import soundfile
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QInputDialog
 
 import tilia.errors
-from tests.mock import patch_yes_or_no_dialog
-from tests.ui.timelines.interact import click_timeline_ui_element_body, press_key
-from tests.utils import get_command_names, undoable
+from tests.mock import patch_file_dialog, patch_yes_or_no_dialog
+from tests.ui.timelines.hierarchy.interact import (
+    click_hierarchy_ui,
+    get_hierarchy_item_center,
+)
+from tests.ui.timelines.interact import (
+    click_timeline_ui_element_body,
+    drag_mouse_in_timeline_view,
+    press_key,
+)
+from tests.utils import (
+    EXAMPLE_VIDEO_FILENAME,
+    get_command_names,
+    load_local_media,
+    undoable,
+)
+from tilia.filenames import MAX_FILENAME_BYTES
+from tilia.media import exporter
 from tilia.requests import Get, Post, get, post
 from tilia.settings import settings
 from tilia.timelines.hierarchy.components import Hierarchy
 from tilia.ui import commands
+from tilia.ui.coords import time_x_converter
 from tilia.ui.timelines.hierarchy import HierarchyUI
 from tilia.ui.timelines.hierarchy.context_menu import HierarchyContextMenu
 
@@ -263,6 +281,112 @@ class TestActions:
         commands.execute("timeline.hierarchy.create_child")
 
         assert len(tlui) == 2
+
+
+class TestAfterScalingMediaLength:
+    # 100 * (123.456 / 100) == 123.45600000000002: scaling leaves the unit
+    # that ended at the old media end a few ulps past the new one.
+    NEW_LENGTH = 123.456
+
+    @pytest.fixture
+    def scaled_units(self, tlui, tilia_state):
+        tilia_state.set_duration(100, scale_timelines="no")
+        commands.execute("timeline.hierarchy.add", start=0, end=30, level=2)
+        commands.execute("timeline.hierarchy.add", start=30, end=70, level=2)
+        commands.execute("timeline.hierarchy.add", start=70, end=100, level=2)
+        tilia_state.set_duration(self.NEW_LENGTH, scale_timelines="yes")
+        # In the app, the media load that changes the length records a state.
+        post(Post.APP_STATE_RECORD, "scale timelines")
+        # Guard: the setup only exercises the bug while scaling overshoots.
+        assert tlui[2].get_data("end") > self.NEW_LENGTH
+
+    def test_merge(self, tlui, scaled_units, tilia_errors):
+        for element in list(tlui):
+            tlui.select_element(element)
+
+        with undoable():
+            commands.execute("timeline.hierarchy.merge")
+
+        tilia_errors.assert_no_error()
+        assert len(tlui) == 1
+        assert tlui[0].get_data("start") == 0
+        assert tlui[0].get_data("end") == pytest.approx(self.NEW_LENGTH)
+
+    def test_split(self, tlui, scaled_units, tilia_errors):
+        with undoable():
+            commands.execute("timeline.hierarchy.split", time=100)
+
+        tilia_errors.assert_no_error()
+        assert len(tlui) == 4
+        assert tlui[3].get_data("start") == 100
+        assert tlui[3].get_data("end") == pytest.approx(self.NEW_LENGTH)
+
+    def test_group(self, tlui, scaled_units, tilia_errors):
+        for element in list(tlui):
+            tlui.select_element(element)
+
+        with undoable():
+            commands.execute("timeline.hierarchy.group")
+
+        tilia_errors.assert_no_error()
+        assert len(tlui) == 4
+        grouping_unit = get_hierarchy(tlui, 0, 3)
+        assert grouping_unit.get_data("end") == pytest.approx(self.NEW_LENGTH)
+
+    def test_create_child(self, tlui, scaled_units, tilia_errors):
+        tlui.select_element(tlui[2])
+
+        with undoable():
+            commands.execute("timeline.hierarchy.create_child")
+
+        tilia_errors.assert_no_error()
+        assert len(tlui) == 4
+        child = next(c for c in tlui.timeline if c.level == 1)
+        assert child.get_data("end") == pytest.approx(self.NEW_LENGTH)
+
+
+class TestFailedMergeSplitKeepUnits:
+    @staticmethod
+    def fail_unit_creation(call_number: int = 1):
+        """Makes only the call_number-th unit creation fail validation."""
+        validate_creation = Hierarchy.validate_creation
+        calls = 0
+
+        def validate(*args, **kwargs):
+            nonlocal calls
+            calls += 1
+            if calls == call_number:
+                return False, "forced failure"
+            return validate_creation(*args, **kwargs)
+
+        return patch.object(Hierarchy, "validate_creation", side_effect=validate)
+
+    def test_failed_merge_keeps_units(self, tlui, tilia_errors):
+        commands.execute("timeline.hierarchy.add", start=0, end=1, level=1, label="a")
+        commands.execute("timeline.hierarchy.add", start=1, end=2, level=1, label="b")
+        tlui.select_element(tlui[0])
+        tlui.select_element(tlui[1])
+        state_before = get(Get.APP_STATE)
+
+        with self.fail_unit_creation():
+            commands.execute("timeline.hierarchy.merge")
+
+        tilia_errors.assert_error()
+        tilia_errors.assert_in_error_message("forced failure")
+        assert get(Get.APP_STATE) == state_before
+        assert len(tlui) == 2
+
+    @pytest.mark.parametrize("failing_half", [1, 2], ids=["left", "right"])
+    def test_failed_split_keeps_unit(self, tlui, tilia_errors, failing_half):
+        commands.execute("timeline.hierarchy.add", start=0, end=2, level=1, label="a")
+        state_before = get(Get.APP_STATE)
+
+        with self.fail_unit_creation(failing_half):
+            commands.execute("timeline.hierarchy.split", time=1)
+
+        tilia_errors.assert_error()
+        assert get(Get.APP_STATE) == state_before
+        assert len(tlui) == 1
 
 
 class TestAddFrameValidation:
@@ -1276,3 +1400,256 @@ class TestClear:
             commands.execute("timeline.clear", tlui)
 
         assert tlui.is_empty
+
+
+class TestExportAudio:
+    @staticmethod
+    def load_media(path: Path):
+        # The (empty) hierarchy timeline exists before the media, so loading
+        # the shorter media asks to scale the timelines (no), then to confirm
+        # cropping them (yes).
+        with patch_yes_or_no_dialog([False, True]):
+            load_local_media(path.resolve())
+
+    @pytest.fixture
+    def audio(self, resources):
+        self.load_media(resources / "example.wav")
+
+    @staticmethod
+    def export_selected(tlui, success: bool, path: Path):
+        with patch_file_dialog(success, [str(path)]) as exec_mock:
+            commands.execute("timeline.hierarchy.export_audio")
+        return exec_mock.call_count
+
+    @staticmethod
+    def expected_name(element: HierarchyUI) -> str:
+        return f"{get(Get.MEDIA_TITLE)}_{element.full_name}"
+
+    @staticmethod
+    def assert_duration(path: Path, duration: float):
+        assert soundfile.info(path).duration == pytest.approx(duration, abs=0.01)
+
+    def test_single_unit_asks_for_file(self, tlui, audio, tmp_path):
+        commands.execute("timeline.hierarchy.add", start=1, end=3, level=1)
+        tlui.select_element(tlui[0])
+
+        dialog_count = self.export_selected(tlui, True, tmp_path / "out.wav")
+
+        assert dialog_count == 1
+        assert [p.name for p in tmp_path.iterdir()] == ["out.wav"]
+        self.assert_duration(tmp_path / "out.wav", 2)
+
+    def test_several_units_ask_for_folder_once(self, tlui, audio, tmp_path):
+        commands.execute("timeline.hierarchy.add", start=0, end=1, level=1, label="A")
+        commands.execute("timeline.hierarchy.add", start=1, end=3, level=1, label="B")
+        commands.execute("timeline.hierarchy.add", start=3, end=6, level=1, label="C")
+        for element in tlui:
+            tlui.select_element(element)
+
+        names = [self.expected_name(element) + ".wav" for element in tlui]
+
+        dialog_count = self.export_selected(tlui, True, tmp_path)
+
+        assert dialog_count == 1
+        assert sorted(p.name for p in tmp_path.iterdir()) == sorted(names)
+        for name, duration in zip(names, [1, 2, 3], strict=True):
+            self.assert_duration(tmp_path / name, duration)
+
+    def test_units_with_same_name_get_numbered(self, tlui, audio, tmp_path):
+        commands.execute("timeline.hierarchy.add", start=0, end=1, level=1)
+        commands.execute("timeline.hierarchy.add", start=1, end=3, level=1)
+        commands.execute("timeline.hierarchy.add", start=3, end=6, level=1)
+        for element in tlui:
+            tlui.select_element(element)
+
+        name = self.expected_name(tlui[0])
+
+        self.export_selected(tlui, True, tmp_path)
+
+        self.assert_duration(tmp_path / f"{name}.wav", 1)
+        self.assert_duration(tmp_path / f"{name} (2).wav", 2)
+        self.assert_duration(tmp_path / f"{name} (3).wav", 3)
+
+    def test_existing_file_in_folder_is_not_overwritten(self, tlui, audio, tmp_path):
+        commands.execute("timeline.hierarchy.add", start=0, end=1, level=1, label="A")
+        commands.execute("timeline.hierarchy.add", start=1, end=3, level=1, label="B")
+        for element in tlui:
+            tlui.select_element(element)
+        existing = tmp_path / f"{self.expected_name(tlui[0])}.wav"
+        existing.write_bytes(b"keep me")
+
+        self.export_selected(tlui, True, tmp_path)
+
+        assert existing.read_bytes() == b"keep me"
+        self.assert_duration(tmp_path / f"{existing.stem} (2).wav", 1)
+
+    def test_unsafe_characters_in_name_are_replaced(self, tlui, audio, tmp_path):
+        commands.execute(
+            "timeline.hierarchy.add", start=0, end=1, level=1, label="A/B: C?"
+        )
+        commands.execute("timeline.hierarchy.add", start=1, end=3, level=1, label="D")
+        for element in tlui:
+            tlui.select_element(element)
+
+        name = self.expected_name(tlui[0]).replace("/", "_").replace(":", "_")
+        name = name.replace("?", "_")
+
+        self.export_selected(tlui, True, tmp_path)
+
+        self.assert_duration(tmp_path / f"{name}.wav", 1)
+
+    def test_cancelling_folder_dialog_exports_nothing(self, tlui, audio, tmp_path):
+        commands.execute("timeline.hierarchy.add", start=0, end=1, level=1)
+        commands.execute("timeline.hierarchy.add", start=1, end=3, level=1)
+        for element in tlui:
+            tlui.select_element(element)
+
+        dialog_count = self.export_selected(tlui, False, tmp_path)
+
+        assert dialog_count == 1
+        assert list(tmp_path.iterdir()) == []
+
+    def test_overlong_names_are_cut_to_fit(self, tlui, audio, tmp_path):
+        # Two labels that differ only past the cut end up with the same name.
+        long_label = "x" * 300
+        commands.execute(
+            "timeline.hierarchy.add", start=0, end=1, level=1, label=long_label + "a"
+        )
+        commands.execute(
+            "timeline.hierarchy.add", start=1, end=3, level=1, label=long_label + "b"
+        )
+        for element in tlui:
+            tlui.select_element(element)
+
+        dialog_count = self.export_selected(tlui, True, tmp_path)
+
+        assert dialog_count == 1
+        paths = sorted(tmp_path.iterdir(), key=lambda p: len(p.name))
+        assert len(paths) == 2
+        assert all(len(p.name.encode("utf-8")) <= MAX_FILENAME_BYTES for p in paths)
+        assert paths[1].name == paths[0].stem + " (2).wav"
+        self.assert_duration(paths[0], 1)
+        self.assert_duration(paths[1], 2)
+
+    def test_failed_unit_does_not_stop_the_others(
+        self, tlui, audio, tilia_errors, tmp_path
+    ):
+        commands.execute("timeline.hierarchy.add", start=0, end=1, level=1, label="A")
+        commands.execute("timeline.hierarchy.add", start=1, end=3, level=1, label="B")
+        commands.execute("timeline.hierarchy.add", start=3, end=6, level=1, label="C")
+        for element in tlui:
+            tlui.select_element(element)
+        names = [self.expected_name(element) for element in tlui]
+        export_audio = exporter.export_audio
+
+        def fail_on_b(**kwargs):
+            if kwargs["destination_path"].stem == names[1]:
+                raise OSError("disk full")
+            export_audio(**kwargs)
+
+        with patch.object(exporter, "export_audio", side_effect=fail_on_b):
+            self.export_selected(tlui, True, tmp_path)
+
+        self.assert_duration(tmp_path / f"{names[0]}.wav", 1)
+        self.assert_duration(tmp_path / f"{names[2]}.wav", 3)
+        assert not (tmp_path / f"{names[1]}.wav").exists()
+        assert len(tilia_errors.errors) == 1
+        tilia_errors.assert_in_error_message(tlui[1].full_name)
+        tilia_errors.assert_in_error_message("disk full")
+        assert tlui[0].full_name not in tilia_errors.errors[0]["message"]
+
+    def test_non_audio_media_shows_error_once(
+        self, tlui, resources, tilia_errors, tmp_path
+    ):
+        self.load_media(resources / EXAMPLE_VIDEO_FILENAME)
+        commands.execute("timeline.hierarchy.add", start=0, end=1, level=1)
+        commands.execute("timeline.hierarchy.add", start=1, end=2, level=1)
+        commands.execute("timeline.hierarchy.add", start=2, end=3, level=1)
+        for element in tlui:
+            tlui.select_element(element)
+
+        dialog_count = self.export_selected(tlui, True, tmp_path)
+
+        assert dialog_count == 0
+        assert len(tilia_errors.errors) == 1
+        tilia_errors.assert_in_error_message("audio")
+        assert list(tmp_path.iterdir()) == []
+
+    def test_no_media_shows_error_once_without_dialog(
+        self, tlui, tilia_errors, tmp_path
+    ):
+        commands.execute("timeline.hierarchy.add", start=0, end=1, level=1)
+        commands.execute("timeline.hierarchy.add", start=1, end=2, level=1)
+        commands.execute("timeline.hierarchy.add", start=2, end=3, level=1)
+        for element in tlui:
+            tlui.select_element(element)
+
+        dialog_count = self.export_selected(tlui, True, tmp_path)
+
+        assert dialog_count == 0
+        assert len(tilia_errors.errors) == 1
+        tilia_errors.assert_in_error_message("No audio file is loaded")
+        assert list(tmp_path.iterdir()) == []
+
+    def test_unreadable_source_shows_error_once_without_dialog(
+        self, tlui, resources, tilia_errors, tmp_path
+    ):
+        source = tmp_path / "source" / "example.wav"
+        source.parent.mkdir()
+        source.write_bytes((resources / "example.wav").read_bytes())
+        self.load_media(source)
+        commands.execute("timeline.hierarchy.add", start=0, end=1, level=1)
+        commands.execute("timeline.hierarchy.add", start=1, end=2, level=1)
+        commands.execute("timeline.hierarchy.add", start=2, end=3, level=1)
+        for element in tlui:
+            tlui.select_element(element)
+        source.write_bytes(b"not audio")
+        export_folder = tmp_path / "export"
+        export_folder.mkdir()
+
+        dialog_count = self.export_selected(tlui, True, export_folder)
+
+        assert dialog_count == 0
+        assert len(tilia_errors.errors) == 1
+        tilia_errors.assert_in_error_message("Could not read")
+        assert list(export_folder.iterdir()) == []
+
+
+def add_two_levels(duration: float) -> None:
+    """Two units on level 1, two on level 2, and one on level 3 above them."""
+    half = duration / 2
+    for level in (1, 2):
+        commands.execute("timeline.hierarchy.add", start=0, end=half, level=level)
+        commands.execute(
+            "timeline.hierarchy.add", start=half, end=duration, level=level
+        )
+    commands.execute("timeline.hierarchy.add", start=0, end=duration, level=3)
+
+
+class TestSelectionBox:
+    def test_jitter_after_ctrl_click_keeps_unit_deselected(self, tlui, tilia_state):
+        add_two_levels(tilia_state.duration)
+        unit = tlui.get_element(get_hierarchy(tlui, tilia_state.duration / 2, 1).id)
+        click_hierarchy_ui(unit)
+        post(Post.TIMELINE_VIEW_LEFT_BUTTON_RELEASE)
+        click_hierarchy_ui(unit, modifier="ctrl")
+        assert not tlui.selected_elements
+
+        x, y = get_hierarchy_item_center(unit)
+        drag_mouse_in_timeline_view(x + 1, y)
+
+        assert not tlui.selected_elements
+
+    @pytest.mark.parametrize("handle", ["start_handle", "end_handle"])
+    def test_dragging_child_handle_selects_nothing(self, tlui, tilia_state, handle):
+        add_two_levels(tilia_state.duration)
+        child = tlui.get_element(get_hierarchy(tlui, 0, 2).id)
+        handle_item = getattr(child, handle)
+        click_hierarchy_ui(child, handle_item)
+        _, y = get_hierarchy_item_center(child, handle_item)
+
+        # Down and across, over the level 1 units below.
+        target_x = time_x_converter.get_x_by_time(tilia_state.duration * 0.4)
+        drag_mouse_in_timeline_view(target_x, y + 20)
+
+        assert not tlui.selected_elements
