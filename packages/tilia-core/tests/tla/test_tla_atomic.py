@@ -15,7 +15,6 @@ import os
 import stat
 import subprocess
 import sys
-import threading
 from pathlib import Path
 
 import pytest
@@ -328,13 +327,20 @@ class HeldOpen:
             self.release()
 
 
-def count_renames(monkeypatch):
+def count_renames(monkeypatch, after_the_first=None):
+    """The targets of the renames tried, in a list that grows as they are.
+    `after_the_first` is called once the first has been tried, whether it
+    succeeded or not."""
     calls = []
     real = os.replace
 
     def replace(src, dst):
         calls.append(dst)
-        real(src, dst)
+        try:
+            real(src, dst)
+        finally:
+            if after_the_first is not None and len(calls) == 1:
+                after_the_first()
 
     monkeypatch.setattr(os, "replace", replace)
     return calls
@@ -343,14 +349,14 @@ def count_renames(monkeypatch):
 @windows_only
 def test_a_file_held_open_is_written_once_it_is_free(piece, monkeypatch):
     doc = edited()
-    renames = count_renames(monkeypatch)
+    # How long a write retries is test_state's to test. Here it is long enough
+    # for a busy machine to end the process that holds the file.
+    monkeypatch.setattr(state, "_REPLACE_RETRY_TIMEOUT", 10.0)
     with HeldOpen(piece) as holder:
-        timer = threading.Timer(0.2, holder.release)
-        timer.start()
-        try:
-            tla.write(piece, doc)
-        finally:
-            timer.join()
+        # Freed once the first rename has been tried, however long the write
+        # takes to reach it.
+        renames = count_renames(monkeypatch, after_the_first=holder.release)
+        tla.write(piece, doc)
     assert piece.read_bytes() == tla.canonical_bytes(doc)
     assert len(renames) > 1
     assert listing(piece.parent) == ["piece.tla"]
