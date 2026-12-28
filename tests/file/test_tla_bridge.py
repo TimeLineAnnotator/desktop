@@ -20,6 +20,8 @@ from tilia.file.media_metadata import MediaMetadata
 from tilia.timelines.base.timeline import Timeline
 from tilia.timelines.component_kinds import ComponentKind, get_component_class_by_kind
 from tilia.timelines.hash_timelines import hash_function
+from tilia.timelines.range.timeline import RangeTimeline
+from tilia.timelines.score.timeline import ScoreTimeline
 from tilia_core import rules, tla
 
 FILES = Path(__file__).parents[2] / "packages" / "tilia-core" / "tests" / "tla"
@@ -2005,8 +2007,21 @@ class TestState:
         assert before["hash"] != after["hash"]
 
 
+def as_shown(state: dict, live: Timeline) -> dict:
+    """`state`, a timeline's as the document gives it, as `live`, the timeline TiLiA
+    built from it, shows it. TiLiA wrote 1 for a range or score timeline's height
+    before they had a default, which their validator refuses: TiLiA shows the
+    default instead (#895), and stores it only once the height is edited (FR-003)."""
+    if not isinstance(live, (RangeTimeline, ScoreTimeline)):
+        return state
+    if live.validators["height"](state["height"]):
+        return state
+    return {**state, "height": live.default_height}
+
+
 class TestLiveTimelines:
-    """The state is what TiLiA's objects give back, so nothing reads as an edit."""
+    """The state is what TiLiA's objects give back, so nothing reads as an edit,
+    apart from the default height TiLiA shows for a height it refuses."""
 
     @pytest.fixture
     def live(self, tls):
@@ -2026,6 +2041,7 @@ class TestLiveTimelines:
         given, _ = live.serialize_timelines()
         assert set(given) == set(state)
         for timeline_id, timeline in state.items():
+            timeline = as_shown(timeline, live.get_timeline(timeline_id))
             live_timeline = given[timeline_id]
             cls = Timeline.get_class_by_name(timeline["kind"])
             for attr in cls.SERIALIZABLE:
@@ -2055,7 +2071,13 @@ class TestLiveTimelines:
         live.deserialize_timelines(tla_bridge.state_of(doc))
         given, digest = live.serialize_timelines()
         fields = {"media_metadata": {}, "media_path": "", "timelines_hash": digest}
-        synced = {**fields, "timelines": tla_bridge.state_of(doc)}
+        read = tla_bridge.state_of(doc)
+        # As opening a file does, the state the document follows has what TiLiA
+        # shows, so that the default height it fills in isn't written.
+        shown = {
+            id: as_shown(state, live.get_timeline(id)) for id, state in read.items()
+        }
+        synced = {**fields, "timelines": shown}
         current = {**fields, "timelines": given}
         tla_bridge.apply_changes(doc, synced, current, removed={}, by_person=True)
         assert tla.canonical_bytes(doc) == before
