@@ -792,6 +792,212 @@ class TestAnUndoOfOtherMedia:
         assert stored_media_path(declined) == "other/other.mp3"
 
 
+class TestAnUndoToMediaThatCantBeLoaded:
+    """An undo of a media load when the old media can't be loaded any more: TiLiA says
+    so and goes on playing the new media. The file gets its path back, and doesn't
+    read as modified; the new media isn't remembered as the place of the file's, so
+    that the file, opened again, asks for its media, as for any that isn't found
+    (TimeLineAnnotator/project-management#693, b). The same for a redo."""
+
+    @pytest.fixture(autouse=True)
+    def a_player_that_loads_only_media_that_is_there(self):
+        with patch.object(
+            QtAudioPlayer,
+            "_engine_load_media",
+            side_effect=lambda path: Path(path).is_file(),
+        ):
+            yield
+
+    @pytest.fixture
+    def x(self, tmp_path) -> Path:
+        return media_in(tmp_path / "far", "x.mp3")
+
+    @pytest.fixture
+    def y(self, tmp_path) -> Path:
+        return media_in(tmp_path / "p", "y.mp3")
+
+    @pytest.fixture
+    def piece(self, qtui, tilia, tls, tmp_path, x) -> Path:
+        """piece.tla, open, which stores `../far/x.mp3`, found there."""
+        path = a_file_with_media(tmp_path / "p" / "piece.tla", x)
+        assert stored_media_path(path) == "../far/x.mp3"
+        assert not open_file(path)
+        assert loaded_media() == x
+        return path
+
+    @staticmethod
+    def the_place_remembered(stored: str) -> Path | None:
+        place = settings.get_media_place(DOCUMENT, stored)
+        return None if place is None else Path(place)
+
+    def test_says_so_and_tilia_plays_the_new_media(
+        self, piece, tilia, x, y, tilia_errors
+    ):
+        load_local_media(y)
+        x.unlink()
+        tilia_errors.errors.clear()
+
+        undo()
+
+        [error] = tilia_errors.errors
+        assert error["title"] == "Media load failed"
+        assert "x.mp3" in error["message"]
+        assert loaded_media() == y
+        assert the_document(tilia).media_path == "../far/x.mp3"
+
+    def test_the_file_isnt_modified(self, piece, tilia, x, y):
+        load_local_media(y)
+        x.unlink()
+
+        undo()
+
+        assert not tilia.is_file_modified()
+
+    def test_a_save_changes_nothing_and_remembers_no_new_place(
+        self, piece, tilia, x, y
+    ):
+        before = piece.read_bytes()
+        load_local_media(y)
+        x.unlink()
+        undo()
+
+        save()
+
+        assert piece.read_bytes() == before
+        assert not tilia.is_file_modified()
+        # Where the file's media was found as it opened: not the new media.
+        assert self.the_place_remembered("../far/x.mp3") == x
+        assert loaded_media() == y
+
+    def test_opened_again_tilia_asks_for_the_media(self, piece, x, y):
+        load_local_media(y)
+        x.unlink()
+        undo()
+        save()
+
+        assert open_file(piece)
+
+    def test_opened_again_without_a_save_tilia_asks_for_the_media(self, piece, x, y):
+        load_local_media(y)
+        x.unlink()
+        undo()
+
+        assert open_file(piece)
+
+    def test_with_a_save_in_between(self, piece, tilia, x, y):
+        before = piece.read_bytes()
+        load_local_media(y)
+        save()
+        assert stored_media_path(piece) == "y.mp3"
+        x.unlink()
+
+        undo()
+
+        # The file stores y.mp3: the undo is a change.
+        assert tilia.is_file_modified()
+        save()
+        assert piece.read_bytes() == before
+        assert not tilia.is_file_modified()
+        assert self.the_place_remembered("../far/x.mp3") == x
+        assert self.the_place_remembered("y.mp3") == y
+        assert open_file(piece)
+
+    def test_an_edit_after_it_then_an_undo_and_a_redo(
+        self, piece, tilia, x, y, tilia_errors
+    ):
+        load_local_media(y)
+        x.unlink()
+        undo()
+        commands.execute("timelines.add.marker", name="m")
+        assert tilia.is_file_modified()
+        tilia_errors.errors.clear()
+
+        undo()
+
+        # Back to the file as opened, whose media still can't be loaded.
+        assert [error["title"] for error in tilia_errors.errors] == [
+            "Media load failed"
+        ]
+        assert loaded_media() == y
+        assert not tilia.is_file_modified()
+        redo()
+        assert tilia.is_file_modified()
+        save()
+        assert stored_media_path(piece) == "../far/x.mp3"
+        assert self.the_place_remembered("../far/x.mp3") == x
+        assert not tilia.is_file_modified()
+        assert open_file(piece)
+
+    def test_a_redo_of_the_media_load(self, piece, tilia, x, y):
+        load_local_media(y)
+        x.unlink()
+        undo()
+
+        redo()
+
+        # TiLiA plays y.mp3, which the file now stores again: a change.
+        assert tilia.is_file_modified()
+        save()
+        assert stored_media_path(piece) == "y.mp3"
+        assert self.the_place_remembered("y.mp3") == y
+        assert not tilia.is_file_modified()
+
+    def test_other_media_is_a_change_before_the_document_follows_it(
+        self, piece, tilia, tmp_path, x, y
+    ):
+        # As an autosave may ask, between the player's load and the end of the action.
+        load_local_media(y)
+        x.unlink()
+        undo()
+        z = media_in(tmp_path / "p", "z.mp3")
+
+        assert tilia.file_manager.is_file_modified(
+            {**get(Get.APP_STATE), "media_path": z.as_posix()}
+        )
+
+    def test_other_media_then_the_new_media_again(self, piece, tilia, tmp_path, x, y):
+        # From the Media menu, as any media loaded from there: the file stores it.
+        z = media_in(tmp_path / "p", "z.mp3")
+        load_local_media(y)
+        x.unlink()
+        undo()
+        load_local_media(z)
+
+        load_local_media(y)
+
+        assert the_document(tilia).media_path == tla.as_media_path(str(y))
+        assert tilia.is_file_modified()
+        save()
+        assert stored_media_path(piece) == "y.mp3"
+        assert self.the_place_remembered("y.mp3") == y
+        assert not tilia.is_file_modified()
+
+    def test_a_redo_back_to_media_that_cant_be_loaded(
+        self, piece, tilia, x, y, tilia_errors
+    ):
+        load_local_media(y)
+        undo()
+        assert loaded_media() == x
+        y.unlink()
+        tilia_errors.errors.clear()
+
+        redo()
+
+        assert [error["title"] for error in tilia_errors.errors] == [
+            "Media load failed"
+        ]
+        assert loaded_media() == x
+        # The file stores y.mp3 again: a change, though TiLiA plays the media the
+        # file was opened with.
+        assert the_document(tilia).media_path == tla.as_media_path(str(y))
+        assert tilia.is_file_modified()
+        save()
+        assert stored_media_path(piece) == "y.mp3"
+        assert self.the_place_remembered("y.mp3") is None
+        assert not tilia.is_file_modified()
+        assert open_file(piece)
+
+
 class TestNoteMediaFound:
     def test_the_path_found_is_no_change(self):
         doc = media_doc("m/example.mp3")
