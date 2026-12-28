@@ -1111,6 +1111,43 @@ class TestUndoScaleOrCropFromLateDurationReport:
         assert hierarchy_bounds(tls) == [(20, 60)]
 
 
+class TestLateReportWhileTheSystemOpensAnotherFile:
+    # The system can open another file while TiLiA asks about a late report's
+    # length, as it can while a dialog is up. The length is then the closed
+    # file's: the undo states of the file open keep their own.
+    STORED_DURATION = 100
+
+    def test_the_file_open_keeps_its_states_length(
+        self, tilia, tilia_state, qtui, hierarchy_tlui, tmp_path
+    ):
+        load_youtube_media(YOUTUBE_URL_B)
+        tilia_state.duration = self.STORED_DURATION
+        commands.execute("timeline.hierarchy.add", start=10, end=30, level=1)
+        second = save_tilia_to_tmp_path(tmp_path, "second")
+        load_youtube_media(YOUTUBE_URL_A)
+        tilia_state.duration = self.STORED_DURATION
+        save_and_reopen(tmp_path, "first")
+
+        def the_system_opens_the_second(*_):
+            with Serve(Get.FROM_USER_SHOULD_SAVE_CHANGES, (True, False)):
+                assert tilia.on_open(second)
+            return True
+
+        with patch.object(
+            tilia, "prompt_scale_timelines", side_effect=the_system_opens_the_second
+        ) as asked:
+            # The first file's video, longer than the file stores.
+            report_late_duration(tilia, 2 * self.STORED_DURATION)
+
+        assert asked.called
+        assert tilia_state.media_path == YOUTUBE_URL_B
+        assert tilia_state.duration == self.STORED_DURATION
+        assert [
+            entry["state"]["media_metadata"]["media length"]
+            for entry in tilia.undo_manager.stack
+        ] == [self.STORED_DURATION]
+
+
 class TestLateDurationReportAfterUndoAcrossMediaChange:
     # YouTube's report for a restored video arrives after the restore, so the
     # restore guard no longer tells it apart from one for the saved media.

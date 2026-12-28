@@ -166,8 +166,11 @@ class App:
             duration,
             is_confirmation=self._confirms_file_length(duration, is_late),
         )
+        file = self.file_manager.file
         changed_timelines = self.on_media_duration_changed(duration)
-        if is_late:
+        # Unless the system opened another file while TiLiA asked: the length is
+        # then the closed file's, and the undo states are the new one's.
+        if is_late and self.file_manager.file is file:
             self._update_undo_states_after_late_duration(duration, changed_timelines)
 
     def _update_undo_states_after_late_duration(
