@@ -1,4 +1,7 @@
+import os
 import shutil
+import sys
+from contextlib import suppress
 
 import pytest
 from PySide6.QtCore import QSettings
@@ -6,6 +9,9 @@ from PySide6.QtCore import QSettings
 from tilia.settings import SettingsManager
 from tilia.ui.enums import ScrollType
 from tilia.ui.windows.settings import get_value_for_widget, get_widget_for_value
+
+if sys.platform == "win32":
+    import winreg
 
 EDITED_VALUES = {
     ("general", "auto-scroll"): ScrollType.BY_PAGE,
@@ -32,12 +38,17 @@ class Store:
     """A settings store that can be "restarted".
 
     "native" is the system's own store: the registry on Windows, a plist on
-    macOS, an INI file on Linux. "ini" is an INI file on every system, so that
+    macOS, an INI file on Linux. Each process has its own, named after its
+    process id, so that test workers, and test runs at the same time, don't
+    empty each other's store between a write and its read-back; cleanup()
+    empties it and removes it. "ini" is an INI file on every system, so that
     Linux's format is tested everywhere. Qt caches INI files per process, and
     reading back a file this process wrote gives typed values, as if TiLiA had
     never closed; restarting copies the file to a new path, which Qt reads from
     disk, as a new process would.
     """
+
+    organisation = "TiLiATests"
 
     def __init__(self, fmt: str, tmp_path):
         self.fmt = fmt
@@ -51,7 +62,7 @@ class Store:
                 str(self.tmp_path / f"settings-{self.generation}.ini"),
                 QSettings.Format.IniFormat,
             )
-        return QSettings("TiLiATests", "SettingsTest")
+        return QSettings(self.organisation, f"SettingsTest-{os.getpid()}")
 
     def restart(self, settings: QSettings) -> QSettings:
         settings.sync()
@@ -66,6 +77,46 @@ class Store:
             settings = self.qsettings()
             settings.remove("")
             settings.sync()
+            location = settings.fileName()
+            del settings
+            remove_emptied_store(location)
+
+
+def remove_emptied_store(location: str) -> None:
+    """Remove what an emptied native store leaves behind. `location` is its
+    QSettings.fileName(). On Windows, Qt deletes the store's key when the
+    QSettings object that emptied it goes, and the organisation's key stays;
+    on macOS and Linux, the file stays. The organisation's key, or Linux's
+    folder, is removed only when no other process's store is in it. macOS keeps
+    every application's plist in one folder."""
+    if sys.platform == "win32":
+        root, _, key = location.lstrip("\\").partition("\\")
+        assert root == "HKEY_CURRENT_USER", location
+        with suppress(OSError):  # refused while another store is in it
+            winreg.DeleteKey(winreg.HKEY_CURRENT_USER, key.rpartition("\\")[0])
+        return
+    with suppress(FileNotFoundError):
+        os.remove(location)
+    if sys.platform != "darwin":
+        with suppress(OSError):  # refused while another store is in it
+            os.rmdir(os.path.dirname(location))
+
+
+def left_behind(location: str) -> list[str]:
+    """What exists of the native store at `location`, its fileName(): the
+    store, and its organisation's key or (on Linux) folder."""
+    if sys.platform == "win32":
+        key = location.lstrip("\\").partition("\\")[2]
+        found = []
+        for name in (key, key.rpartition("\\")[0]):
+            with suppress(FileNotFoundError):
+                winreg.CloseKey(winreg.OpenKey(winreg.HKEY_CURRENT_USER, name))
+                found.append(name)
+        return found
+    places = [location]
+    if sys.platform != "darwin":
+        places.append(os.path.dirname(location))
+    return [place for place in places if os.path.exists(place)]
 
 
 @pytest.fixture(params=["ini", "native"])
@@ -73,6 +124,28 @@ def store(request, tmp_path):
     store_ = Store(request.param, tmp_path)
     yield store_
     store_.cleanup()
+
+
+class TestNativeStore:
+    @pytest.mark.parametrize("store", ["native"], indirect=True)
+    def test_is_this_processs_own(self, store):
+        assert store.qsettings().applicationName().endswith(f"-{os.getpid()}")
+
+    def test_cleanup_leaves_nothing_behind(self, tmp_path, monkeypatch):
+        # An organisation of its own, so that no other store is in it.
+        monkeypatch.setattr(Store, "organisation", f"TiLiATests-{os.getpid()}")
+        store = Store("native", tmp_path)
+        qsettings = store.qsettings()
+        qsettings.setValue("editable/general/window_width", 1200)
+        qsettings.sync()
+        location = qsettings.fileName()
+        del qsettings
+        if sys.platform != "darwin":  # macOS may write its plist only later
+            assert left_behind(location)
+
+        store.cleanup()
+
+        assert left_behind(location) == []
 
 
 class TestRestart:
