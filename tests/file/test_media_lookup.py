@@ -942,6 +942,19 @@ class TestAnUndoToMediaThatCantBeLoaded:
         assert self.the_place_remembered("y.mp3") == y
         assert not tilia.is_file_modified()
 
+    def test_other_media_is_a_change_before_the_document_follows_it(
+        self, piece, tilia, tmp_path, x, y
+    ):
+        # As an autosave may ask, between the player's load and the end of the action.
+        load_local_media(y)
+        x.unlink()
+        undo()
+        z = media_in(tmp_path / "p", "z.mp3")
+
+        assert tilia.file_manager.is_file_modified(
+            {**get(Get.APP_STATE), "media_path": z.as_posix()}
+        )
+
     def test_other_media_then_the_new_media_again(self, piece, tilia, tmp_path, x, y):
         # From the Media menu, as any media loaded from there: the file stores it.
         z = media_in(tmp_path / "p", "z.mp3")
