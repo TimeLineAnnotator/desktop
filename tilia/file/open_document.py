@@ -40,12 +40,16 @@ class OpenDocument:
     `synced` is the state the document reflects, and `sync` applies to it what differs
     from that state. `removed` keeps what `sync` took out of it, so that an undo gets
     it back whole. For each state undo records, `remember` keeps what the document
-    then held that the state can't tell (`tla_bridge.history_of`, and the paths as the
-    file stores them), and an undo or a redo back to that state gives it back.
+    then held that the state can't tell (`tla_bridge.history_of`, the paths as the
+    file stores them, and where the media its path names was found), and an undo or a
+    redo back to that state gives it back.
 
     `media_path` is where the media was found, not the path the file stores
     (`note_media_found`), when the file was last read or saved: other media
     loaded since is an unsaved change.
+    `playing_instead` is set while TiLiA plays other media than the document's path
+    names, because an undo or a redo went back to media that couldn't be loaded: the
+    media TiLiA plays, and where the document's was found (`documents_media`).
     `timelines` and `timelines_hash` are the state's when the file was last read or
     saved. `unknown_discarded` says timelines of kinds TiLiA doesn't know were taken
     out of the document, so that the file reads as modified until it is saved.
@@ -69,17 +73,19 @@ class OpenDocument:
     # a file without one and for a new file. A report within the tolerance of it
     # leaves it as it is (FR-034).
     stored_media_length: float | None = field(default=None, init=False)
+    playing_instead: tuple[str, str] | None = field(default=None, init=False)
     # Taken by whatever changes the document or copies it: the autosaver copies
     # from its thread.
     _lock: threading.Lock = field(
         default_factory=threading.Lock, init=False, repr=False
     )
-    # By the id of a state undo recorded: that state, the document's history, and the
-    # paths as the document then held them, which the state can't tell: the state
-    # holds where a file was found, or "" when the media wasn't.
-    _histories: dict[int, tuple[dict[str, Any], tla_bridge.History, _Paths]] = field(
-        default_factory=dict, init=False, repr=False
-    )
+    # By the id of a state undo recorded: that state, the document's history, the
+    # paths as the document then held them, and where the media its path named was
+    # found, which the state can't tell: the state holds where the file TiLiA plays
+    # was found, or "" when the media wasn't.
+    _histories: dict[
+        int, tuple[dict[str, Any], tla_bridge.History, _Paths, str]
+    ] = field(default_factory=dict, init=False, repr=False)
 
     def __post_init__(self) -> None:
         if self.document is None:
@@ -116,6 +122,9 @@ class OpenDocument:
                 logger.warning("The document reflects no state yet: taking this one.")
                 self.synced = state
                 return
+            if state["media_path"] != self.synced["media_path"]:
+                # Other media: the document's path names it now.
+                self.playing_instead = None
             notes = tla_bridge.apply_changes(
                 self.document,
                 self.synced,
@@ -129,6 +138,15 @@ class OpenDocument:
                     self.document, remembered[1], state, removed=self.removed
                 )
                 _give_back_paths(self.document, remembered[2], state, remembered[0])
+                # The media the document's path then named, which TiLiA plays unless
+                # it couldn't load it again: it then goes on playing what it had
+                # (TimeLineAnnotator/project-management#693, b).
+                media = remembered[3]
+                self.playing_instead = (
+                    None
+                    if media == state["media_path"]
+                    else (state["media_path"], media)
+                )
             self.synced = state
         for note in notes:
             logger.warning(note)
@@ -157,6 +175,7 @@ class OpenDocument:
                 state,
                 tla_bridge.history_of(self.document, state),
                 _paths_in(self.document),
+                self.documents_media(state["media_path"]),
             )
 
     def forget_all_but(self, states: Iterable[dict[str, Any]]) -> None:
@@ -196,13 +215,13 @@ class OpenDocument:
         # One rebase for the many states that hold the same paths.
         rebased: dict[tuple[tuple[str, Any], ...], _Paths] = {}
         other = copy.copy(before)
-        for key, (state, history, kept) in list(self._histories.items()):
+        for key, (state, history, kept, media) in list(self._histories.items()):
             other.media_path, other.timelines = kept
             held = tuple(paths.stored_paths(other))
             if held not in rebased:
                 written = paths.rebase_paths(other, folder)
                 rebased[held] = (written.media_path, written.timelines)
-            self._histories[key] = (state, history, rebased[held])
+            self._histories[key] = (state, history, rebased[held], media)
 
     def note_media_length(self, length: float) -> None:
         """Takes `length`, the player's report for the media the file already has,
@@ -225,6 +244,18 @@ class OpenDocument:
             if self.synced is not None:
                 # A new dict: undo may keep the old one in a state it records.
                 self.synced = {**self.synced, "media_path": path}
+
+    def documents_media(self, playing: str) -> str:
+        """Where the media the document's path names was found, or "" when it wasn't,
+        TiLiA playing `playing`: `playing` itself, unless an undo or a redo went back
+        to media that couldn't be loaded any more, and TiLiA plays `playing` in its
+        place. That media isn't the document's: the file doesn't read as modified for
+        it, and a save doesn't remember it as the place of the document's
+        (TimeLineAnnotator/project-management#693, b)."""
+        instead = self.playing_instead
+        if instead is not None and instead[0] == playing:
+            return instead[1]
+        return playing
 
     def note_unstored_timeline(self, timeline_id: str, state: dict[str, Any]) -> None:
         """Takes a timeline TiLiA shows and the document doesn't store, such as the

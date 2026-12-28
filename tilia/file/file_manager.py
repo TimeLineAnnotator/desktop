@@ -459,13 +459,15 @@ class FileManager:
         self.file.file_path = Path(
             path.resolve() if isinstance(path, Path) else path
         ).as_posix()
-        self.file.media_path = state["media_path"]
+        # Where the media the file now stores was found: other media TiLiA plays in
+        # its place, as an undo couldn't load it, isn't the file's.
+        self.file.media_path = self.file.documents_media(state["media_path"])
         self.file.timelines = state["timelines"]
         self.file.timelines_hash = state["timelines_hash"]
         self.file.unknown_discarded = False
         self.file.is_old = False  # the file is in the current format now
         self.resync_saved_metadata()
-        self._remember_media_place(state["media_path"])
+        self._remember_media_place(self.file.media_path)
 
         try:
             geometry, window_state = get(Get.WINDOW_GEOMETRY), get(Get.WINDOW_STATE)
@@ -487,7 +489,9 @@ class FileManager:
         a local file, as where this document, storing the media path it now does,
         found its media (FR-031; TimeLineAnnotator/project-management#627). So a
         change of media that isn't saved, or is undone before saving, doesn't move
-        the place."""
+        the place. Media TiLiA plays in place of the document's, which an undo
+        couldn't load, isn't remembered: `media_path` is then where the document's
+        was found (TimeLineAnnotator/project-management#693, b)."""
         if media_path and os.path.isfile(media_path):
             document = self.file.document
             settings.set_media_place(
@@ -523,6 +527,11 @@ class FileManager:
         # The file's media path is that of the media loaded when the file was
         # opened or last saved. It doesn't follow the player, so that other
         # media, of whatever length, is a change until it is saved or undone.
+        # Media TiLiA plays in place of the document's, which an undo couldn't load
+        # again, is none (TimeLineAnnotator/project-management#693, b).
+        media_path = self.file.documents_media(current_data["media_path"])
+        if media_path != current_data["media_path"]:
+            current_data = {**current_data, "media_path": media_path}
         return not are_tilia_data_equal(current_data, self.file.__dict__)
 
     def on_player_duration_changed(
