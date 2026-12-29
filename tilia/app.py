@@ -824,7 +824,6 @@ class App:
             self._media_to_look_for = _MediaToLookFor(
                 document_id, media.stored, duration
             )
-            post(Post.PLAYER_URL_CHANGED, "")
             return
         tilia.errors.display(tilia.errors.MEDIA_NOT_FOUND, media.stored)
         confirm = get(Get.FROM_USER_RETRY_MEDIA_PATH)

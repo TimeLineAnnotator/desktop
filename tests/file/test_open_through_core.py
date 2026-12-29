@@ -29,6 +29,7 @@ from tilia.requests import Get, Post, post
 from tilia.settings import settings
 from tilia.timelines.component_kinds import ComponentKind
 from tilia.ui import commands
+from tilia.ui.dialogs import problems
 from tilia_core import tla
 
 FILES = Path(__file__).parents[2] / "packages" / "tilia-core" / "tests" / "tla"
@@ -148,10 +149,16 @@ def with_lyrics_in_the_middle(content):
 def started(qtui):
     """TiLiA's window, shown, as it is once TiLiA has started: TiLiA says the media
     of a file named as it starts isn't found only once its window has shown
-    (TimeLineAnnotator/project-management#708, 2 b)."""
-    qtui.main_window.show()
+    (TimeLineAnnotator/project-management#708, 2 b). What the files earlier tests
+    opened, with the window hidden, left waiting for it waits no more: those files
+    are gone."""
+    window = qtui.main_window
+    for waiting in window.findChildren(problems._OnceShown):
+        window.removeEventFilter(waiting)
+        waiting.deleteLater()
+    window.show()
     yield
-    qtui.main_window.hide()
+    window.hide()
 
 
 def open_file(path) -> bool:

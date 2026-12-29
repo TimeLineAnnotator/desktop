@@ -67,6 +67,22 @@ class TestWithMissingMedia:
 
         assert get(Get.MEDIA_PATH) == EXAMPLE_MEDIA_PATH
 
+    def test_asks_as_the_file_loads(self, tilia, cli, tls, tmp_path, tilia_errors):
+        # The command line has no window to wait for: TiLiA asks while the file
+        # loads, as before (TimeLineAnnotator/project-management#708, 2 b).
+        file_path = self.get_file_with_missing_media(cli, tmp_path)
+        open_then = []
+
+        def answer(*_):
+            open_then.append(tilia.file_manager.file.file_path)
+            return "no"
+
+        with patch("builtins.input", side_effect=answer):
+            cli.parse_and_run(f'open "{file_path}"')
+
+        # The blank file: the file isn't open yet.
+        assert open_then == [""]
+
 
 def _write_old_file_with_a_formal_type(tmp_path):
     """A file as TiLiA 0.7 saved it, whose formal type the core drops."""

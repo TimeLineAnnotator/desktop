@@ -1383,6 +1383,9 @@ class TestAFileWhoseMediaIsntFoundNamedAsTiliaStarts:
         assert [(seen.dialog, seen.text) for seen in person.seen[:3]] == LOOKED_FOR
         assert person.seen[4].text == scale_question(STORED, _Audio.LENGTH)
         assert Path(get(Get.MEDIA_PATH)) == picked
+        # TiLiA remembers where the media is, and the file keeps its path (FR-032).
+        document_id = tla.read(path).document_id
+        assert Path(settings.get_media_place(document_id, stored)) == picked
         assert tilia.get_timelines_state()[0] == answered
         assert save()
         assert tla.read(path).media_length == _Audio.LENGTH
@@ -1390,10 +1393,7 @@ class TestAFileWhoseMediaIsntFoundNamedAsTiliaStarts:
             [time * _Audio.LENGTH / STORED for time in times]
         )
         assert "edited" not in marker_labels(path)
-        # The file keeps its path, and TiLiA remembers where the media is (FR-032).
         assert stored_media_path(path) == stored
-        document_id = tla.read(path).document_id
-        assert Path(settings.get_media_place(document_id, stored)) == picked
 
     def test_without_warnings_asks_once_the_window_shows(
         self, audio, tilia, qtui, tmp_path
@@ -1470,10 +1470,10 @@ class TestAFileWhoseMediaIsntFoundNamedAsTiliaStarts:
         assert get(Get.MEDIA_DURATION) == STORED + 1.0
         assert tilia.get_timelines_state()[0] == opened
         assert not tilia.is_file_modified()
-        assert save()
-        assert path.read_bytes() == before
         document_id = tla.read(path).document_id
         assert Path(settings.get_media_place(document_id, "missing.mp3")) == picked
+        assert save()
+        assert path.read_bytes() == before
 
     def test_a_file_without_a_length_takes_the_media_s(
         self, audio, tilia, qtui, tmp_path
