@@ -331,6 +331,8 @@ class App:
         operation runs as it shows, before anything loads, or in the player's."""
         if self._opening is not file:
             return False
+        # As `load_media` leaves it for media picked as a file loads.
+        self.should_scale_timelines = "prompt"
         self._media_found_for = file
         try:
             success, self.player = load_media(
