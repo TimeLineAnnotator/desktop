@@ -15,6 +15,7 @@ import os
 import stat
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -22,6 +23,7 @@ import pytest
 from tilia_core import state, tla
 
 EVERY_KIND = Path(__file__).parent / "golden" / "every-kind.tla"
+PATIENCE = 10  # seconds a test waits for another process on a loaded machine
 
 posix_only = pytest.mark.skipif(sys.platform == "win32", reason="POSIX permissions")
 windows_only = pytest.mark.skipif(
@@ -302,9 +304,23 @@ with open(sys.argv[1], "rb"):
 """
 
 
+def next_line(stream):
+    """The next line of `stream`. Fails, rather than hangs, when none comes
+    within `PATIENCE`."""
+    lines = []
+    reader = threading.Thread(
+        target=lambda: lines.append(stream.readline()), daemon=True
+    )
+    reader.start()
+    reader.join(PATIENCE)
+    assert lines, f"no line within {PATIENCE} s"
+    return lines[0]
+
+
 class HeldOpen:
     """Another process with the file open, as a sync client or a virus
-    scanner may have it, until `release`."""
+    scanner may have it, until `release`. Waiting for it fails, rather than
+    hangs, after `PATIENCE`, and the process is killed."""
 
     def __init__(self, path):
         self.process = subprocess.Popen(
@@ -313,11 +329,19 @@ class HeldOpen:
             stdout=subprocess.PIPE,
             text=True,
         )
-        assert self.process.stdout.readline() == "open\n"
+        try:
+            assert next_line(self.process.stdout) == "open\n"
+        except BaseException:
+            self.process.kill()
+            raise
 
     def release(self):
         self.process.stdin.close()
-        self.process.wait()
+        try:
+            self.process.wait(timeout=PATIENCE)
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+            raise
 
     def __enter__(self):
         return self
@@ -351,7 +375,7 @@ def test_a_file_held_open_is_written_once_it_is_free(piece, monkeypatch):
     doc = edited()
     # How long a write retries is test_state's to test. Here it is long enough
     # for a busy machine to end the process that holds the file.
-    monkeypatch.setattr(state, "_REPLACE_RETRY_TIMEOUT", 10.0)
+    monkeypatch.setattr(state, "_REPLACE_RETRY_TIMEOUT", PATIENCE)
     with HeldOpen(piece) as holder:
         # Freed once the first rename has been tried, however long the write
         # takes to reach it.
