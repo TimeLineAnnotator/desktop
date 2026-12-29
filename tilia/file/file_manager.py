@@ -373,9 +373,12 @@ class FileManager:
 
     def save(self, data: dict, path: Path | str):
         data["file_path"] = str(path.resolve()) if isinstance(path, Path) else path
-        # Going through the setter refreshes _saved_metadata.
-        self.file = TiliaFile(**data, unknown_timelines=self.file.unknown_timelines)
-        write_tilia_file_to_disk(self.file, str(path))
+        file = TiliaFile(**data, unknown_timelines=self.file.unknown_timelines)
+        write_tilia_file_to_disk(file, str(path))
+        # Only once it is written is the new state the saved one: a write that
+        # raises leaves the file modified, with its path. Going through the
+        # setter refreshes _saved_metadata.
+        self.file = file
 
         try:
             geometry, window_state = get(Get.WINDOW_GEOMETRY), get(Get.WINDOW_STATE)

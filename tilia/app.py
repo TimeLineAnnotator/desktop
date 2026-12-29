@@ -185,8 +185,10 @@ class App:
             if not success:
                 return False
 
-            if should_save:
-                commands.execute("file.save")
+            # A save that fails, or whose dialog is cancelled, keeps the file
+            # open with its change, as closing TiLiA or a new file do.
+            if should_save and not commands.execute("file.save"):
+                return False
 
         if not path:
             success, path = get(Get.FROM_USER_TILIA_FILE_PATH)
