@@ -2,6 +2,7 @@ from unittest.mock import patch
 
 import pytest
 
+from tests.constants import MEASURE_ZERO_OF_NO_LENGTH
 from tests.mock import ServeSequence
 from tests.ui.timelines.beat.interact import set_measure_number
 from tests.utils import import_from_csv, load_youtube_media, undoable
@@ -898,6 +899,62 @@ class TestAddMeasureZero:
 
         assert not success
         assert len(beat_tl) == 6
+
+    def test_measure_zero_of_no_length_is_refused(self, tls):
+        # Its beat would be the first measure's: the creation is refused, and
+        # the timeline is left as it was.
+        beat_tl = load_beat_timeline(tls, [4, 4, 4, 4], [1, 2, 3, 4])
+
+        success, reason = beat_tl.add_measure_zero(0)
+
+        assert not success
+        assert reason == MEASURE_ZERO_OF_NO_LENGTH
+        assert [beat.time for beat in beat_tl] == list(range(1, 17))
+        assert beat_tl.beats_in_measure == [4, 4, 4, 4]
+        assert beat_tl.measure_numbers == [1, 2, 3, 4]
+        assert beat_tl.measures_to_force_display == []
+
+    @pytest.mark.parametrize(
+        "fraction",
+        [
+            pytest.param(-0.25, id="on-the-first-measure-s-second-beat"),
+            pytest.param(-0.3, id="between-the-first-measure-s-beats"),
+        ],
+    )
+    def test_measure_zero_of_negative_length_is_refused(self, tls, fraction):
+        # Only a negative <duration> in a score gives a negative fraction.
+        # Measure zero would start inside the first measure: refused before
+        # any beat is made.
+        beat_tl = load_beat_timeline(tls, [4, 4, 4, 4], [1, 2, 3, 4])
+
+        success, reason = beat_tl.add_measure_zero(fraction)
+
+        assert not success
+        assert reason == MEASURE_ZERO_OF_NO_LENGTH
+        assert [beat.time for beat in beat_tl] == list(range(1, 17))
+        assert beat_tl.beats_in_measure == [4, 4, 4, 4]
+        assert beat_tl.measure_numbers == [1, 2, 3, 4]
+        assert beat_tl.measures_to_force_display == []
+
+    def test_measure_zero_past_the_media_end_gives_the_creation_s_reason(
+        self, tls, tilia_state
+    ):
+        # Opening a file whose media now reports a little less keeps the beats
+        # past its end. Measure zero would start there too, and lasts 0.1 s:
+        # the reason is the creation's, not "no length".
+        tilia_state.duration = 100
+        times = [100.2, 100.3, 100.4, 100.5, 100.6, 100.7, 100.8, 100.9]
+        beat_tl = load_beat_timeline(tls, [4, 4], [1, 2], times)
+
+        success, reason = beat_tl.add_measure_zero(0.25)
+
+        assert not success
+        assert "bigger than media time" in reason
+        assert reason != MEASURE_ZERO_OF_NO_LENGTH
+        assert [beat.time for beat in beat_tl] == times
+        assert beat_tl.beats_in_measure == [4, 4]
+        assert beat_tl.measure_numbers == [1, 2]
+        assert beat_tl.measures_to_force_display == []
 
 
 class TestMetricPositionInLastMeasure:

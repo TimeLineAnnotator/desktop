@@ -918,6 +918,15 @@ class BeatTimeline(Timeline):
         )
 
         measure_zero_duration = (second_start - first_start) * fraction_of_measure_one
+        if measure_zero_duration <= 0:
+            # Its beat would be the first measure's, or one inside it (a
+            # negative length, from a negative duration in a score).
+            return (
+                False,
+                "Measure zero would have no length: it would start where the"
+                " first measure starts.",
+            )
+
         measure_zero_start = first_start - measure_zero_duration
         if measure_zero_start < 0:
             return (
@@ -925,7 +934,9 @@ class BeatTimeline(Timeline):
                 "There is not enough available space before the first measure.",
             )
 
-        self.create_component(ComponentKind.BEAT, measure_zero_start)
+        beat, reason = self.create_component(ComponentKind.BEAT, measure_zero_start)
+        if beat is None:
+            return False, reason
 
         self.set_measure_number(0, 0)
         self.set_beat_amount_in_measure(0, 1)

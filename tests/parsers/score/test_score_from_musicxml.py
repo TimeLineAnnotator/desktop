@@ -1,11 +1,16 @@
 import pytest
 
+from tests.constants import (
+    EXAMPLE_EMPTY_MEASURE_ZERO_MUSICXML_PATH,
+    MEASURE_ZERO_OF_NO_LENGTH,
+)
 from tests.mock import patch_yes_or_no_dialog
 from tilia.parsers.score.musicxml import notes_from_musicXML
 from tilia.timelines.beat.timeline import BeatTimeline
 from tilia.timelines.component_kinds import ComponentKind
 from tilia.timelines.score.components import Clef
 from tilia.timelines.score.timeline import ScoreTimeline
+from tilia.ui.strings import INSERT_MEASURE_ZERO_FAILED
 
 
 def _import_with_patch(score_tl, beat_tl, data, tmp_path):
@@ -422,6 +427,26 @@ class TestMeasureZeroNotInTimeline:
         assert len(clefs) == 1
         assert clefs[0].measure == 1
         assert clefs[0].beat == 1
+
+    def test_measure_zero_of_no_length_is_refused(self, qtui, beat_tl, score_tl):
+        # A measure 0 with no notes has no length: its beat would be the first
+        # measure's. Inserting it is refused, and the beats are left as they were.
+        beat_tl.set_data("beat_pattern", [4])
+        for time in range(1, 17):
+            beat_tl.create_beat(time)
+        beat_tl.recalculate_measures()
+
+        with patch_yes_or_no_dialog(True):
+            success, errors = notes_from_musicXML(
+                score_tl, beat_tl, EXAMPLE_EMPTY_MEASURE_ZERO_MUSICXML_PATH
+            )
+
+        assert not success
+        assert errors == [INSERT_MEASURE_ZERO_FAILED.format(MEASURE_ZERO_OF_NO_LENGTH)]
+        assert [beat.time for beat in beat_tl] == list(range(1, 17))
+        assert beat_tl.beats_in_measure == [4, 4, 4, 4]
+        assert beat_tl.measure_numbers == [1, 2, 3, 4]
+        assert _get_components_by_kind(score_tl, ComponentKind.NOTE) == []
 
 
 def test_import_in_last_measure(qtui, beat_tl, score_tl, tmp_path):

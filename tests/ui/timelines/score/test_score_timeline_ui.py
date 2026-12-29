@@ -6,9 +6,11 @@ from PySide6.QtCore import QCoreApplication, QEvent, QVariantAnimation
 from PySide6.QtGui import QColor
 
 from tests.constants import (
+    EXAMPLE_EMPTY_MEASURE_ZERO_MUSICXML_PATH,
     EXAMPLE_MULTISTAFF_MUSICXML_PATH,
     EXAMPLE_MUSICXML_PATH,
     EXAMPLE_RESTS_ONLY_MUSICXML_PATH,
+    MEASURE_ZERO_OF_NO_LENGTH,
 )
 from tests.mock import (
     Serve,
@@ -22,18 +24,21 @@ from tests.utils import (
     get_main_window_menu,
     get_submenu,
     reloadable,
+    save_tilia_to_tmp_path,
     undoable,
     wait_for_smooth_movement,
 )
-from tilia.errors import SCORE_STAFF_ID_ERROR
+from tilia.errors import IMPORT_FAILED, SCORE_STAFF_ID_ERROR
 from tilia.exceptions import NoReplyToRequest
 from tilia.parsers.score.musicxml import notes_from_musicXML
 from tilia.requests import Get, Post, get, post
 from tilia.settings import settings
+from tilia.timelines.beat.timeline import BeatTimeline
 from tilia.timelines.component_kinds import ComponentKind
 from tilia.timelines.score.components import Clef
 from tilia.timelines.score.timeline import ScoreTimeline
 from tilia.ui import commands
+from tilia.ui.strings import INSERT_MEASURE_ZERO_FAILED
 from tilia.ui.windows import WindowKind
 
 
@@ -821,3 +826,38 @@ class TestUndoImport:
 
         commands.execute("edit.redo")
         assert len(self.get_notes()) == 4
+
+
+def test_measure_zero_of_no_length_is_refused(tluis, tilia_errors, tmp_path):
+    # A score whose measure 0 has no notes, imported over four measures of four
+    # beats, and measure zero added when asked: it would have no length, so it
+    # is refused, with why, and the file is left as it was.
+    commands.execute("timelines.add.score", name="Score")
+    with Serve(Get.FROM_USER_BEAT_PATTERN, (True, [4])):
+        commands.execute("timelines.add.beat", name="Beats")
+    for time in range(1, 17):
+        commands.execute("timeline.beat.add", time=time)
+    before = save_tilia_to_tmp_path(tmp_path, "before")
+
+    with (
+        patch_file_dialog(True, [EXAMPLE_EMPTY_MEASURE_ZERO_MUSICXML_PATH]),
+        patch_yes_or_no_dialog(True),
+    ):
+        commands.execute("timelines.import.score")
+
+    reason = INSERT_MEASURE_ZERO_FAILED.format(MEASURE_ZERO_OF_NO_LENGTH)
+    assert tilia_errors.errors == [
+        {"title": IMPORT_FAILED.title, "message": IMPORT_FAILED.message.format(reason)}
+    ]
+    beat_tl = get(Get.TIMELINE_COLLECTION).get_timelines_by_type(BeatTimeline)[0]
+    assert beat_tl.beats_in_measure == [4, 4, 4, 4]
+    assert beat_tl.measure_numbers == [1, 2, 3, 4]
+    after = save_tilia_to_tmp_path(tmp_path, "after")
+
+    def content(path):
+        with open(path, encoding="utf-8") as file:
+            data = json.load(file)
+        del data["file_path"]
+        return data
+
+    assert content(after) == content(before)
