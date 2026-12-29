@@ -137,7 +137,17 @@ class QtPlayer(Player):
         self.audio_output.setDevice(QAudioDevice())
 
     def _engine_load_media(self, media_path: str) -> bool | None:
-        self._engine_stop()  # Must be _engine_stop() instead of player.stop() to avoid freeze.
+        if self.player.playbackState() != QMediaPlayer.PlaybackState.StoppedState:
+            # A stopped player has nothing to stop: _engine_stop() would wait
+            # out its whole timeout for a StoppedState signal that never comes.
+            media_changes = self._media_changes
+            self._engine_stop()  # Must be _engine_stop() instead of player.stop() to avoid freeze.
+            if self._media_changes != media_changes:
+                # Keys reach TiLiA while it waits for the player to stop:
+                # another load, clearing the media, or media of another kind
+                # took this load's place, and may have torn this player down.
+                return None
+
         source = QUrl.fromLocalFile(media_path)
         if self.player.source() == source:
             # Qt ignores a source it has already and reports nothing, so the

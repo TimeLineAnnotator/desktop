@@ -56,6 +56,10 @@ class Player(ABC):
         self.is_looping = False
         self.loop_start = 0
         self.loop_end = 0
+        # Counts loads, clearings of the media and the player's teardown. Keys
+        # reach TiLiA while it waits for the engine, so another of these can
+        # come in while one waits: see stop() and load_media().
+        self._media_changes = 0
         self.qtimer = QTimer()
         self.qtimer.timeout.connect(self._play_loop)
 
@@ -104,10 +108,14 @@ class Player(ABC):
     ) -> bool | None:
         """True if the media loaded, False if it didn't (the error is shown), and
         None if another load, or clearing the media, replaced this one while
-        the engine loaded: what replaced it reports for itself."""
+        the engine stopped or loaded: what replaced it reports for itself."""
         # Initial_duration is only used by YouTube player
+        self._media_changes += 1
+        media_changes = self._media_changes
         if self.is_playing:
             self.stop()
+            if self._media_changes != media_changes:
+                return None
 
         success = self._engine_load_media(path)
         if success is None:
@@ -146,6 +154,7 @@ class Player(ABC):
         start or self._engine_seek(start)
 
     def unload_media(self):
+        self._media_changes += 1
         self._engine_unload_media()
         self.is_media_loaded = False
         self.duration = 0.0
@@ -174,9 +183,15 @@ class Player(ABC):
         if not self.is_playing and self.current_time == 0.0:
             return
 
+        media_changes = self._media_changes
         self._engine_stop()
         self.stop_play_loop()
         self.is_playing = False
+        if self._media_changes != media_changes:
+            # Keys reach TiLiA while the engine stops: a load, clearing the
+            # media, or media of another kind came in meanwhile. It has seen to
+            # the player, and may have torn the engine down.
+            return
 
         if self.is_looping:
             self.is_looping = False
@@ -366,6 +381,7 @@ class Player(ABC):
         # A player is destroyed when media of another kind replaces its own,
         # possibly while it's playing. Stop it first: otherwise its play loop
         # keeps polling an engine that _engine_exit() has already torn down.
+        self._media_changes += 1
         self.stop()
         stop_listening_to_all(self)
         stop_serving_all(self)

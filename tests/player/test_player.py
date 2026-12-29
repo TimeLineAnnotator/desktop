@@ -114,6 +114,22 @@ class TestStop:
         assert tilia.player.current_time == 0
         assert not tilia.player.is_playing
 
+    def test_a_video_load_while_it_stops(self, tilia, qtui, resources, monkeypatch):
+        # Keys reach TiLiA while it waits for the engine to stop. Media of
+        # another kind loaded then tears that engine down.
+        load_example()
+        tilia.player.current_time = 5.0
+        uncaught = []  # Exceptions in Qt slots go to sys.excepthook.
+        monkeypatch.setattr(sys, "excepthook", lambda *info: uncaught.append(info[1]))
+        video = str((resources / EXAMPLE_VIDEO_FILENAME).resolve())
+
+        with while_stopping(lambda: load_local_media(video)):
+            commands.get_qaction("media.stop").trigger()
+
+        assert uncaught == []
+        assert tilia.player.MEDIA_TYPE == "video"
+        assert tilia.player.media_path == video
+
 
 def process_events_for(seconds: float) -> None:
     end = time.monotonic() + seconds
@@ -285,6 +301,21 @@ def while_loading(path: Path, action):
     return patch.object(QMediaPlayer, "setSource", set_source_then_act)
 
 
+def while_stopping(action):
+    """The first time Qt's player is stopped, runs `action` inside TiLiA's wait
+    for it to stop, as a key pressed then does."""
+    stop = QMediaPlayer.stop
+    done = []
+
+    def stop_then_act(player):
+        stop(player)
+        if not done:
+            done.append(True)
+            QTimer.singleShot(0, action)
+
+    return patch.object(QMediaPlayer, "stop", stop_then_act)
+
+
 def media_load_steps(tilia) -> int:
     return [step["action"] for step in tilia.undo_manager.stack].count("media load")
 
@@ -397,6 +428,83 @@ class TestSomethingElseDuringALoad:
         assert tilia.player.MEDIA_TYPE == "audio"
         assert tilia.player.media_path == ""
         assert tilia.player.player.source().isEmpty()
+
+    # Before it sets the source, a load stops the player if it isn't stopped,
+    # and waits for that too.
+
+    @pytest.fixture(params=["paused", "playing"])
+    def played(self, request, tilia, takes) -> tuple[Path, Path]:
+        """As `takes`, with first.wav playing, or played a little and paused.
+        Either way, a load stops it first."""
+        tilia.player.audio_output.setMuted(True)
+        commands.execute("media.toggle_play", True)
+        spin(0.2)
+        if request.param == "paused":
+            commands.execute("media.toggle_play", False)
+        assert tilia.player.player.playbackState() == (
+            QMediaPlayer.PlaybackState.PausedState
+            if request.param == "paused"
+            else QMediaPlayer.PlaybackState.PlayingState
+        )
+        return takes
+
+    def test_another_load_while_it_stops(self, tilia, tilia_errors, uncaught, played):
+        a, b = played
+        steps = media_load_steps(tilia)
+
+        with while_stopping(lambda: load_local_media(b)):
+            load_local_media(a)
+
+        assert uncaught == []
+        tilia_errors.assert_no_error()
+        assert tilia.player.media_path == str(b)
+        assert tilia.player.player.source() == QUrl.fromLocalFile(str(b))
+        assert get(Get.MEDIA_DURATION) == 3
+        assert media_load_steps(tilia) == steps + 1
+
+    def test_a_video_load_while_it_stops(
+        self, tilia, tilia_errors, uncaught, played, resources
+    ):
+        a, _ = played
+        video = str((resources / EXAMPLE_VIDEO_FILENAME).resolve())
+        steps = media_load_steps(tilia)
+
+        with while_stopping(lambda: load_local_media(video)):
+            load_local_media(a)
+
+        assert uncaught == []
+        tilia_errors.assert_no_error()
+        assert tilia.player.MEDIA_TYPE == "video"
+        assert tilia.player.media_path == video
+        assert media_load_steps(tilia) == steps + 1
+
+    def test_a_new_file_while_it_stops(self, tilia, tilia_errors, uncaught, played):
+        a, _ = played
+
+        def new_file():
+            with Serve(Get.FROM_USER_SHOULD_SAVE_CHANGES, (True, False)):
+                commands.execute("file.new")
+
+        with while_stopping(new_file):
+            load_local_media(a)
+
+        assert uncaught == []
+        tilia_errors.assert_no_error()
+        assert tilia.player.media_path == ""
+        assert tilia.player.player.source().isEmpty()
+        assert not tilia.is_file_modified()
+
+    def test_no_stop_when_nothing_plays(self, tilia, takes):
+        # Stopping waits up to 200 ms for Qt to say it has stopped, which a
+        # player that is stopped already never says.
+        a, _ = takes
+        with patch.object(
+            tilia.player, "_engine_stop", wraps=tilia.player._engine_stop
+        ) as stop:
+            load_local_media(a)
+
+        stop.assert_not_called()
+        assert tilia.player.media_path == str(a)
 
 
 class TestClearWithoutMedia:
