@@ -301,8 +301,10 @@ class App:
         if not confirm or self._opening is not file:
             return
         success, path = get(Get.FROM_USER_MEDIA_PATH)
-        if not success or self._opening is not file:
+        if not success:
             return
+        # Nothing loads once another file has replaced `file`, as one can while the
+        # file dialog is up.
         if not self._load_media_found(file, path, looking.duration):
             return
         settings.set_media_place(
@@ -329,7 +331,6 @@ class App:
         operation runs as it shows, before anything loads, or in the player's."""
         if self._opening is not file:
             return False
-        self.should_scale_timelines = "prompt"
         self._media_found_for = file
         try:
             success, self.player = load_media(

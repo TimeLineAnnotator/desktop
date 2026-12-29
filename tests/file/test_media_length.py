@@ -1806,6 +1806,66 @@ class TestAFileWhoseMediaIsntFoundNamedAsTiliaStarts:
             [time * _Audio.LENGTH / STORED for time in times]
         )
 
+    def test_a_file_the_system_opens_while_the_player_loads_the_media_picked(
+        self, audio, tilia, qtui, tmp_path, monkeypatch
+    ):
+        # TiLiA's audio player lets events run while it waits for the media's length,
+        # so a file the system opens then opens inside the load. Its question to
+        # scale is asked as from the File menu, and TiLiA remembers nothing of the
+        # first's media.
+        load = _Audio._engine_load_media
+
+        def waits(player, media_path):
+            QTest.qWait(50)
+            return load(player, media_path)
+
+        monkeypatch.setattr(_Audio, "_engine_load_media", waits)
+        first = a_file_without_its_media(in_folder(tmp_path, "first"))
+        stored = stored_media_path(first)
+        second = a_local_file(in_folder(tmp_path, "second"), length=STORED)
+        window = qtui.main_window
+        opened = []
+
+        def system_opens_as_the_player_loads():
+            QTimer.singleShot(20, lambda: opened.append(tilia.on_open(str(second))))
+
+        with (
+            _Person(window) as person,
+            _MediaFileDialog(
+                person, media_to_pick(tmp_path), system_opens_as_the_player_loads
+            ),
+        ):
+            open_as_tilia_starts(tilia, first)
+            window.show()
+            person.wait_for(4)
+
+        assert opened == [True]
+        assert [(seen.dialog, seen.text) for seen in person.seen] == [
+            *LOOKED_FOR,
+            ("question", scale_question(STORED, _Audio.LENGTH)),
+        ]
+        assert Path(tilia.file_manager.file.file_path).parent.name == "second"
+        document_id = tla.read(first).document_id
+        assert settings.get_media_place(document_id, stored) is None
+
+    def test_a_file_cleared_before_the_window_shows_says_nothing_once_it_does(
+        self, audio, tilia, qtui, tmp_path
+    ):
+        # As the tests' own reset clears TiLiA before each test (a person can't clear
+        # a file before the window shows): nothing about the file cleared comes once
+        # the window shows, its warnings neither.
+        path = a_file_without_its_media(tmp_path)
+        with_a_warning(path)
+        window = qtui.main_window
+
+        with _Person(window) as person, _MediaFileDialog(person, None):
+            open_as_tilia_starts(tilia, path)
+            tilia.on_clear()
+            window.show()
+            person.wait_for(0)
+
+        assert person.seen == []
+
     def test_closing_tilia_while_it_says_the_media_isn_t_found_asks_nothing(
         self, audio, tilia, qtui, tmp_path
     ):
