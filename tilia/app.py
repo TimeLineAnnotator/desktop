@@ -325,9 +325,22 @@ class App:
         record: bool,
         initial_duration: float | None,
     ) -> bool:
+        def use_player(player: Player) -> None:
+            # At once: keys reach TiLiA while the media loads, and what they do
+            # (a new file, another load) must reach the new player, not the old
+            # one, which is gone.
+            self.player = player
+
         success, player = load_media(
-            self.player, path, initial_duration=initial_duration
+            self.player,
+            path,
+            initial_duration=initial_duration,
+            on_player_changed=use_player,
         )
+        if success is None:
+            # Another load, or a new file, replaced this one while it loaded,
+            # and set the player up itself; this load's player may be gone.
+            return False
         self.player = player
 
         if success and record:

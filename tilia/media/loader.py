@@ -1,4 +1,5 @@
 import re
+from collections.abc import Callable
 from pathlib import Path
 
 import tilia.constants
@@ -9,8 +10,16 @@ from tilia.requests import Get, get
 
 
 def load_media(
-    player: Player, path: str, initial_duration: float = 0.0
-) -> tuple[bool, Player]:
+    player: Player,
+    path: str,
+    initial_duration: float = 0.0,
+    on_player_changed: Callable[[Player], None] | None = None,
+) -> tuple[bool | None, Player]:
+    """Loads `path` in `player`, or in a player of the kind it needs, which then
+    replaces `player`. `on_player_changed` gets that one before it loads, so that
+    it is the player in use while the media loads. Returns whether the media
+    loaded (None: another load or clearing the media replaced this one while it
+    loaded, see Player.load_media) and the player it loaded in."""
     extension, media_type = get_media_type_from_path(path)
 
     if media_type == "unsupported":
@@ -20,6 +29,8 @@ def load_media(
     # change player to audio or video if needed
     if player.MEDIA_TYPE != media_type:
         player = _change_player_type(player, media_type)
+        if on_player_changed:
+            on_player_changed(player)
 
     success = player.load_media(path, initial_duration=initial_duration)
 
