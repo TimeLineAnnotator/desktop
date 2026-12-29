@@ -62,7 +62,11 @@ class Store:
                 str(self.tmp_path / f"settings-{self.generation}.ini"),
                 QSettings.Format.IniFormat,
             )
-        return QSettings(self.organisation, f"SettingsTest-{os.getpid()}")
+        return QSettings(self.organisation, self.application())
+
+    @staticmethod
+    def application() -> str:
+        return f"SettingsTest-{os.getpid()}"
 
     def restart(self, settings: QSettings) -> QSettings:
         settings.sync()
@@ -82,18 +86,36 @@ class Store:
             remove_emptied_store(location)
 
 
+def check_is_a_test_store(location: str) -> None:
+    """Refuse a `location` that isn't this process's test store, before
+    anything is removed: TiLiA's own settings are in the same kind of store."""
+    application = Store.application()
+    if sys.platform == "win32":
+        key = ["", "HKEY_CURRENT_USER", "Software", Store.organisation, application]
+        assert location.split("\\") == key, location
+    elif sys.platform == "darwin":
+        plist = f"com.{Store.organisation.lower()}.{application}.plist"
+        assert location.endswith(f"/Library/Preferences/{plist}"), location
+    else:
+        assert os.path.basename(location) == f"{application}.conf", location
+        folder = os.path.dirname(location)
+        assert os.path.basename(folder) == Store.organisation, location
+
+
 def remove_emptied_store(location: str) -> None:
     """Remove what an emptied native store leaves behind. `location` is its
-    QSettings.fileName(). On Windows, Qt deletes the store's key when the
-    QSettings object that emptied it goes, and the organisation's key stays;
-    on macOS and Linux, the file stays. The organisation's key, or Linux's
-    folder, is removed only when no other process's store is in it. macOS keeps
-    every application's plist in one folder."""
+    QSettings.fileName(), and must name this process's test store. On Windows,
+    Qt deletes the store's key when the QSettings object that emptied it goes,
+    and the organisation's key stays; on macOS and Linux, the file stays. The
+    organisation's key, or Linux's folder, is removed only when no other
+    process's store is in it. macOS keeps every application's plist in one
+    folder."""
+    check_is_a_test_store(location)
     if sys.platform == "win32":
-        root, _, key = location.lstrip("\\").partition("\\")
-        assert root == "HKEY_CURRENT_USER", location
         with suppress(OSError):  # refused while another store is in it
-            winreg.DeleteKey(winreg.HKEY_CURRENT_USER, key.rpartition("\\")[0])
+            winreg.DeleteKey(
+                winreg.HKEY_CURRENT_USER, f"Software\\{Store.organisation}"
+            )
         return
     with suppress(FileNotFoundError):
         os.remove(location)
@@ -146,6 +168,24 @@ class TestNativeStore:
         store.cleanup()
 
         assert left_behind(location) == []
+
+    def test_cleanup_removes_only_a_test_store(self, tmp_path):
+        # TiLiA's own settings are in the same kind of store.
+        if sys.platform == "win32":
+            location = (
+                f"\\HKEY_CURRENT_USER\\Software\\NoSuchTiLiA-{os.getpid()}\\TiLiA"
+            )
+        else:
+            folder = tmp_path / "TiLiA"
+            folder.mkdir()
+            (folder / "TiLiA.conf").write_text("")
+            location = str(folder / "TiLiA.conf")
+
+        with pytest.raises(AssertionError):
+            remove_emptied_store(location)
+
+        if sys.platform != "win32":
+            assert os.path.exists(location)
 
 
 class TestRestart:
