@@ -101,12 +101,17 @@ class Player(ABC):
         start: float = 0.0,
         end: float = 0.0,
         initial_duration: float = False,
-    ) -> bool:
+    ) -> bool | None:
+        """True if the media loaded, False if it didn't (the error is shown), and
+        None if another load, or clearing the media, replaced this one while
+        the engine loaded: what replaced it reports for itself."""
         # Initial_duration is only used by YouTube player
         if self.is_playing:
             self.stop()
 
         success = self._engine_load_media(path)
+        if success is None:
+            return None
         if not success:
             tilia.errors.display(tilia.errors.MEDIA_LOAD_FAILED, path)
             return False
@@ -398,7 +403,9 @@ class Player(ABC):
         ...
 
     @abstractmethod
-    def _engine_load_media(self, media_path: str) -> None:
+    def _engine_load_media(self, media_path: str) -> bool | None:
+        """True if the media loaded, False if it didn't, None if it was
+        replaced while it loaded (see load_media)."""
         ...
 
     @abstractmethod

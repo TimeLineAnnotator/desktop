@@ -6,10 +6,12 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import QEventLoop, QTimer, QUrl
+from PySide6.QtMultimedia import QMediaPlayer
 from PySide6.QtWidgets import QApplication
 
 from tests.constants import EXAMPLE_MEDIA_PATH
+from tests.mock import Serve
 from tests.utils import EXAMPLE_VIDEO_FILENAME, load_local_media
 from tilia.media.player.qtplayer import QtPlayer
 from tilia.requests import Get, Post, get, post
@@ -261,6 +263,140 @@ class TestLoadWait:
         tilia_errors.assert_in_error_title("Media load failed")
         assert not tilia.player.is_media_loaded
         assert waited < QtPlayer.LOAD_TIMEOUT / 4
+
+
+def spin(seconds: float) -> None:
+    """Runs an event loop for `seconds`, as a dialog on screen does."""
+    loop = QEventLoop()
+    QTimer.singleShot(int(seconds * 1000), loop.quit)
+    loop.exec()
+
+
+def while_loading(path: Path, action):
+    """While Qt's player loads `path`, runs `action` inside TiLiA's wait for it,
+    as a key pressed while "Loading media..." shows does."""
+    set_source = QMediaPlayer.setSource
+
+    def set_source_then_act(player, source):
+        set_source(player, source)
+        if source == QUrl.fromLocalFile(str(path)):
+            QTimer.singleShot(0, action)
+
+    return patch.object(QMediaPlayer, "setSource", set_source_then_act)
+
+
+def media_load_steps(tilia) -> int:
+    return [step["action"] for step in tilia.undo_manager.stack].count("media load")
+
+
+# How long the action spends in the dialog it opens, if any: with time, the
+# media being loaded finishes loading meanwhile.
+IN_THE_DIALOG = pytest.mark.parametrize(
+    "in_the_dialog", [0, 0.5], ids=["at once", "after a while"]
+)
+
+
+class TestSomethingElseDuringALoad:
+    # Keys reach TiLiA while it waits for Qt to load media, so another load, or
+    # a new file, can take the load's place. What took its place wins, and the
+    # load it replaced ends without a word.
+
+    @pytest.fixture
+    def uncaught(self, monkeypatch):
+        # The key's action runs in a Qt slot, whose exceptions go to
+        # sys.excepthook (the app's crash dialog), never to pytest.
+        exceptions = []
+        monkeypatch.setattr(sys, "excepthook", lambda *info: exceptions.append(info[1]))
+        return exceptions
+
+    @pytest.fixture
+    def takes(self, tilia, qtui, tmp_path) -> tuple[Path, Path]:
+        """a.wav, 2 s, and b.wav, 3 s. first.wav, 1 s, is loaded."""
+        first, a, b = (tmp_path / name for name in ("first.wav", "a.wav", "b.wav"))
+        for path, seconds in ((first, 1), (a, 2), (b, 3)):
+            write_silence(path, seconds)
+        load_local_media(first)
+        return a, b
+
+    @IN_THE_DIALOG
+    def test_another_load(self, tilia, tilia_errors, uncaught, takes, in_the_dialog):
+        a, b = takes
+        steps = media_load_steps(tilia)
+
+        def load_b():
+            spin(in_the_dialog)
+            load_local_media(b)
+
+        with while_loading(a, load_b):
+            load_local_media(a)
+
+        assert uncaught == []
+        tilia_errors.assert_no_error()
+        assert tilia.player.media_path == str(b)
+        assert tilia.player.player.source() == QUrl.fromLocalFile(str(b))
+        assert get(Get.MEDIA_DURATION) == 3
+        assert media_load_steps(tilia) == steps + 1
+
+    def test_a_video_load(self, tilia, tilia_errors, uncaught, takes, resources):
+        a, _ = takes
+        video = str((resources / EXAMPLE_VIDEO_FILENAME).resolve())
+        steps = media_load_steps(tilia)
+
+        def load_video():
+            spin(0.5)
+            load_local_media(video)
+
+        with while_loading(a, load_video):
+            load_local_media(a)
+
+        assert uncaught == []
+        tilia_errors.assert_no_error()
+        assert tilia.player.MEDIA_TYPE == "video"
+        assert tilia.player.player is not None
+        assert tilia.player.media_path == video
+        assert media_load_steps(tilia) == steps + 1
+
+    @IN_THE_DIALOG
+    def test_a_new_file(self, tilia, tilia_errors, uncaught, takes, in_the_dialog):
+        a, _ = takes
+
+        def new_file():
+            spin(in_the_dialog)
+            with Serve(Get.FROM_USER_SHOULD_SAVE_CHANGES, (True, False)):
+                commands.execute("file.new")
+
+        with while_loading(a, new_file):
+            load_local_media(a)
+
+        assert uncaught == []
+        tilia_errors.assert_no_error()
+        assert tilia.player.media_path == ""
+        assert not tilia.player.is_media_loaded
+        assert tilia.player.player.source().isEmpty()
+        assert not tilia.is_file_modified()
+
+    def test_a_new_file_while_audio_replaces_video(
+        self, tilia, qtui, tilia_errors, uncaught, tmp_path, resources
+    ):
+        # The load replaces the video player with one for audio, which is the
+        # app's as soon as it exists: the new file clears that one.
+        load_local_media((resources / EXAMPLE_VIDEO_FILENAME).resolve())
+        commands.execute("media.seek", 5.0)
+        a = tmp_path / "a.wav"
+        write_silence(a, 2)
+
+        def new_file():
+            with Serve(Get.FROM_USER_SHOULD_SAVE_CHANGES, (True, False)):
+                commands.execute("file.new")
+
+        with while_loading(a, new_file):
+            load_local_media(a)
+
+        assert uncaught == []
+        tilia_errors.assert_no_error()
+        assert tilia.player.MEDIA_TYPE == "audio"
+        assert tilia.player.media_path == ""
+        assert tilia.player.player.source().isEmpty()
 
 
 class TestClearWithoutMedia:

@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from collections.abc import Callable
-
 from PySide6.QtCore import QEventLoop, QTimer, QUrl, SignalInstance
 from PySide6.QtMultimedia import (
     QAudio,
@@ -54,16 +52,20 @@ def wait_for_signal(signal: SignalInstance, value):
 
 
 def wait_for_media_load(
-    player: QMediaPlayer, load: Callable[[], None], timeout: float
-) -> bool:
-    """Runs `load`, which gives `player` a source, and waits until the player
-    has loaded the media (True) or says it can't (False), or until `timeout`
-    seconds have passed (False). Qt loads on a thread of its own, which takes
-    longer on a busy computer."""
+    player: QMediaPlayer, source: QUrl, timeout: float
+) -> bool | None:
+    """Gives `player` `source`, and waits until the player has loaded it (True)
+    or says it can't (False), or until `timeout` seconds have passed (False).
+    Qt loads on a thread of its own, which takes longer on a busy computer.
+
+    Keys reach TiLiA while it waits, so another load, or clearing the media, can
+    give the player another source meanwhile. Then this load has been replaced,
+    and None is returned: what replaced it reports for itself."""
     loop = QEventLoop()
     timer = QTimer(singleShot=True, interval=int(timeout * 1000))
     timer.timeout.connect(loop.quit)
     loaded: bool | None = None
+    replaced = False
 
     def settle(value: bool) -> None:
         nonlocal loaded
@@ -71,28 +73,38 @@ def wait_for_media_load(
             loaded = value
         loop.quit()
 
+    def on_source(new_source: QUrl) -> None:
+        nonlocal replaced
+        if new_source != source:
+            replaced = True
+            loop.quit()
+
     def on_status(status: QMediaPlayer.MediaStatus) -> None:
+        if player.source() != source:
+            return
         if status == QMediaPlayer.MediaStatus.LoadedMedia:
             settle(True)
         elif status == QMediaPlayer.MediaStatus.InvalidMedia:
             settle(False)
 
     def on_error(error: QMediaPlayer.Error, _message: str) -> None:
-        if error != QMediaPlayer.Error.NoError:
+        if player.source() == source and error != QMediaPlayer.Error.NoError:
             settle(False)
 
+    player.sourceChanged.connect(on_source)
     player.mediaStatusChanged.connect(on_status)
     player.errorOccurred.connect(on_error)
     try:
-        load()
-        if loaded is None:
+        player.setSource(source)
+        if loaded is None and not replaced:
             timer.start()
             loop.exec()
     finally:
         timer.stop()
+        player.sourceChanged.disconnect(on_source)
         player.mediaStatusChanged.disconnect(on_status)
         player.errorOccurred.disconnect(on_error)
-    return bool(loaded)
+    return None if replaced else bool(loaded)
 
 
 class QtPlayer(Player):
@@ -124,7 +136,7 @@ class QtPlayer(Player):
         """
         self.audio_output.setDevice(QAudioDevice())
 
-    def _engine_load_media(self, media_path: str) -> bool:
+    def _engine_load_media(self, media_path: str) -> bool | None:
         self._engine_stop()  # Must be _engine_stop() instead of player.stop() to avoid freeze.
         source = QUrl.fromLocalFile(media_path)
         if self.player.source() == source:
@@ -133,9 +145,11 @@ class QtPlayer(Player):
             # any other does, from the file as it is now.
             self.player.setSource(QUrl())
 
-        success = wait_for_media_load(
-            self.player, lambda: self.player.setSource(source), self.LOAD_TIMEOUT
-        )
+        success = wait_for_media_load(self.player, source, self.LOAD_TIMEOUT)
+        if success is None or self.player is None:
+            # Replaced while it loaded, by another load or by clearing the
+            # media, which may have torn this player down.
+            return None
         if success:
             # Divides by 1000 as durations is expected to be in miliseconds
             self.on_media_duration_available(self.player.duration() / 1000)
