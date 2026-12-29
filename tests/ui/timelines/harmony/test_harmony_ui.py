@@ -708,3 +708,99 @@ class TestChordDisplayModeInFile:
         harmonies = tluis.get_timeline_uis_by_type(HarmonyTimeline)[0].harmonies()
         assert [h.get_data("display_mode") for h in harmonies] == ["letter", "roman"]
         assert [h.label for h in harmonies] == ["Am", "VII6"]
+
+
+class TestSelectedLabelFont:
+    # A selected harmony's label is bold. Changing its font keeps the bold of
+    # the font before, so a selected label stays bold and another stays
+    # regular.
+    @pytest.mark.parametrize(
+        "command, family",
+        [
+            ("timeline.harmony.component.display_as_letter", "MusAnalysis"),
+            ("timeline.harmony.component.display_as_roman", "MusAnalysis"),
+        ],
+    )
+    def test_selected_custom_text_shown_as_label_stays_bold(
+        self, harmony_tlui, command, family
+    ):
+        add_harmony(
+            display_mode="custom",
+            custom_text="V or ii?",
+            custom_text_font_type="normal",
+        )
+        harmony = harmony_tlui.harmonies()[0]
+        click_harmony_ui(harmony)
+        assert harmony.body.font().family() == "Arial"
+        assert harmony.body.font().bold()
+
+        commands.execute(command)
+
+        assert harmony.body.font().family() == family
+        assert harmony in harmony_tlui.selected_elements
+        assert harmony.body.font().bold()
+
+    @pytest.mark.parametrize(
+        "font_type, family",
+        [("normal", "Arial"), ("analytic", "MusAnalysis")],
+    )
+    def test_selected_label_shown_as_custom_text_stays_bold(
+        self, open_inspector_for, harmony_tlui, font_type, family
+    ):
+        add_harmony(
+            display_mode="letter",
+            custom_text="V or ii?",
+            custom_text_font_type=font_type,
+        )
+        harmony = harmony_tlui.harmonies()[0]
+        inspector = open_inspector_for(harmony)
+        display_combo = inspector.field_name_to_widgets["Display mode"][1]
+
+        display_combo.setCurrentIndex(display_combo.findData("custom"))
+
+        assert harmony.body.font().family() == family
+        assert harmony.body.font().bold()
+
+    def test_selected_custom_text_font_change_stays_bold(
+        self, open_inspector_for, harmony_tlui
+    ):
+        add_harmony(
+            display_mode="custom",
+            custom_text="V or ii?",
+            custom_text_font_type="analytic",
+        )
+        harmony = harmony_tlui.harmonies()[0]
+        inspector = open_inspector_for(harmony)
+        font_combo = inspector.field_name_to_widgets["Custom label font"][1]
+
+        font_combo.setCurrentIndex(font_combo.findData("normal"))
+
+        assert harmony.body.font().family() == "Arial"
+        assert harmony.body.font().bold()
+
+    def test_label_not_selected_stays_regular(self, harmony_tlui):
+        add_harmony(
+            display_mode="custom",
+            custom_text="V or ii?",
+            custom_text_font_type="normal",
+        )
+        harmony = harmony_tlui.harmonies()[0]
+
+        harmony_tlui.set_elements_attr([harmony], "display_mode", "letter")
+
+        assert harmony.body.font().family() == "MusAnalysis"
+        assert not harmony.body.font().bold()
+
+    def test_label_is_regular_once_deselected(self, harmony_tlui):
+        add_harmony(
+            display_mode="custom",
+            custom_text="V or ii?",
+            custom_text_font_type="normal",
+        )
+        harmony = harmony_tlui.harmonies()[0]
+        click_harmony_ui(harmony)
+        commands.execute("timeline.harmony.component.display_as_letter")
+
+        harmony_tlui.deselect_all_elements()
+
+        assert not harmony.body.font().bold()

@@ -325,6 +325,8 @@ class HarmonyBody(QGraphicsTextItem):
         if font.family() == self.font().family():
             return
 
+        # A selected label is bold (on_select): the new font keeps that.
+        font.setBold(self.font().bold())
         self.setFont(font)
         self.setY(
             self.y() + self.REGULAR_FONT_Y_OFFSET * (1 if font_type == "normal" else -1)
