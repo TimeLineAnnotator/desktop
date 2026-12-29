@@ -595,3 +595,40 @@ class TestASaveThatFails:
         dialog.assert_called_once()
         assert Path(get(Get.FILE_PATH)) == Path(path)
         assert not tilia.is_file_modified()
+
+    def test_opening_another_file(self, piece, tilia, tls, tilia_errors, disk_full):
+        other = piece.with_name("other.tla")
+        shutil.copy(piece, other)
+        timelines = len(tls)
+
+        with Serve(Get.FROM_USER_SHOULD_SAVE_CHANGES, (True, True)) as asked:
+            commands.execute("file.open", other)
+
+        assert asked.called
+        disk_full.assert_called_once()
+        tilia_errors.assert_in_error_title("Save file")
+        # The file stays open, with its change.
+        assert Path(get(Get.FILE_PATH)) == piece
+        assert len(tls) == timelines
+        assert tilia.is_file_modified()
+
+    def test_opening_another_file_after_save_is_cancelled(
+        self, qtui, tilia, tilia_state, tls, tmp_path
+    ):
+        # A file never saved: saving asks where to, and that is cancelled.
+        other = Path(save_tilia_to_tmp_path(tmp_path, "other"))
+        commands.execute("file.new")
+        tilia_state.duration = 100  # So that a timeline needs no media.
+        commands.execute("timelines.add.marker", name="")
+        timelines = len(tls)
+
+        with (
+            Serve(Get.FROM_USER_SHOULD_SAVE_CHANGES, (True, True)) as asked,
+            patch_file_dialog(False, [""]),
+        ):
+            commands.execute("file.open", other)
+
+        assert asked.called
+        assert get(Get.FILE_PATH) == ""
+        assert len(tls) == timelines
+        assert tilia.is_file_modified()
