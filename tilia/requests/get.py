@@ -45,6 +45,9 @@ class Get(Enum):
     MAIN_WINDOW = auto()
     MEDIA_CURRENT_TIME = auto()
     MEDIA_DURATION = auto()
+    # Whether the media loading is that found for the file open, which opened without
+    # it as TiLiA started: what the file has stays as the file has it.
+    MEDIA_FOUND_LOADS = auto()
     MEDIA_METADATA = auto()
     MEDIA_METADATA_REQUIRED_FIELDS = auto()
     MEDIA_PATH = auto()

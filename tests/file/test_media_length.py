@@ -16,7 +16,9 @@ from time import monotonic
 from typing import NamedTuple
 from unittest.mock import patch
 
+import numpy as np
 import pytest
+import soundfile
 from PySide6.QtCore import QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QWidget
@@ -29,6 +31,7 @@ from tilia.file import autosave
 from tilia.media.player.base import Player
 from tilia.requests import Get, Post, get, listen, post, stop_listening
 from tilia.settings import settings
+from tilia.timelines.audiowave.timeline import AudioWaveTimeline
 from tilia.timelines.component_kinds import ComponentKind
 from tilia.timelines.marker.timeline import MarkerTimeline
 from tilia.ui import commands
@@ -1264,11 +1267,42 @@ def media_to_pick(folder: Path) -> Path:
     return media
 
 
+def readable_media(folder: Path) -> Path:
+    """Media the person can pick, which TiLiA can draw an audio wave of."""
+    media = folder / "picked.wav"
+    soundfile.write(str(media), np.sin(np.linspace(0, 400, 8000)), 8000)
+    return media
+
+
 def stored_media_path(path: Path) -> str:
     return json.loads(path.read_bytes())["media"]["path"]
 
 
+def audio_wave_shown(path: Path) -> bool:
+    """Whether the file at `path` has its audio wave shown."""
+    content = json.loads(path.read_bytes())
+    wave = next(
+        timeline
+        for timeline in content["timelines"].values()
+        if timeline["kind"] == "AudioWave"
+    )
+    # Shown unless it says otherwise.
+    return wave.get("is_visible", True)
+
+
+def with_the_audio_wave_shown(path: Path) -> None:
+    """every-kind.tla has its audio wave hidden: shows it in the file at `path`."""
+    content = json.loads(path.read_bytes())
+    for timeline in content["timelines"].values():
+        if timeline["kind"] == "AudioWave":
+            timeline["is_visible"] = True
+    path.write_text(json.dumps(content), encoding="utf-8")
+
+
 MEDIA_NOT_FOUND = tilia.errors.MEDIA_NOT_FOUND.message.format("missing.mp3")
+MEDIA_NOT_FOUND_TITLE = tilia.errors.MEDIA_NOT_FOUND.title
+# What TiLiA says as every-kind.tla loads: its PDF isn't there either.
+PDF_NOT_FOUND_TITLE = tilia.errors.INVALID_PDF.title
 LOOK_FOR_IT = "Would you like to load another media file?"
 # What TiLiA shows about media that isn't found, before the file dialog, and the
 # dialog itself, as `_MediaFileDialog` notes it.
@@ -1303,12 +1337,17 @@ class _MediaFileDialog(Serve):
 
 
 class _Errors:
-    """Shows TiLiA's error that media isn't found in its own dialog, as the app does:
-    the tests' interface shows no error. Only that one: every-kind.tla's PDF isn't
-    there either, and its audio wave can't be drawn from the stand-in media."""
+    """Notes the title of each error TiLiA shows (`titles`), and shows its error that
+    media isn't found in its own dialog, as the app does: the tests' interface shows
+    no error. Only that one is shown: every-kind.tla's PDF isn't there either, and
+    TiLiA says so as the file loads, before its window shows."""
+
+    def __init__(self) -> None:
+        self.titles: list[str] = []
 
     def __enter__(self) -> _Errors:
         def display(title: str, message: str) -> None:
+            self.titles.append(title)
             if title == tilia.errors.MEDIA_NOT_FOUND.title:
                 display_error(title, message)
 
@@ -1330,15 +1369,16 @@ class TestAFileWhoseMediaIsntFoundNamedAsTiliaStarts:
     @pytest.fixture(autouse=True)
     def started(self, qtui):
         """TiLiA's window, not shown yet: each test shows it, as TiLiA's start does.
-        every-kind.tla's PDF isn't there, and TiLiA isn't told to look for it."""
+        every-kind.tla's PDF isn't there, and TiLiA isn't told to look for it. The
+        errors TiLiA shows."""
         window = qtui.main_window
         window.hide()
         with (
             Serve(Get.FROM_USER_SHOULD_SAVE_CHANGES, (True, False)),
             Serve(Get.FROM_USER_RETRY_PDF_PATH, False),
-            _Errors(),
+            _Errors() as errors,
         ):
-            yield
+            yield errors
         window.hide()
         # What a test left waiting for the window waits no more.
         for waiting in window.findChildren(problems._OnceShown):
@@ -1346,7 +1386,7 @@ class TestAFileWhoseMediaIsntFoundNamedAsTiliaStarts:
             waiting.deleteLater()
 
     def test_asks_first_then_the_warnings_then_about_the_length(
-        self, audio, tilia, qtui, tls, tmp_path
+        self, audio, tilia, qtui, tls, tmp_path, started
     ):
         # The person looks for the media and picks media of 20 s, for a file that
         # stores 17.5 s: once the warnings are shown, TiLiA asks to scale. The answer
@@ -1382,6 +1422,8 @@ class TestAFileWhoseMediaIsntFoundNamedAsTiliaStarts:
         ]
         assert [(seen.dialog, seen.text) for seen in person.seen[:3]] == LOOKED_FOR
         assert person.seen[4].text == scale_question(STORED, _Audio.LENGTH)
+        # Its PDF isn't there either: TiLiA said so as the file loaded.
+        assert started.titles == [PDF_NOT_FOUND_TITLE, MEDIA_NOT_FOUND_TITLE]
         assert Path(get(Get.MEDIA_PATH)) == picked
         # TiLiA remembers where the media is, and the file keeps its path (FR-032).
         document_id = tla.read(path).document_id
@@ -1461,13 +1503,14 @@ class TestAFileWhoseMediaIsntFoundNamedAsTiliaStarts:
             open_as_tilia_starts(tilia, path)
             window.show()
             person.wait_for(3)
+            length = get(Get.MEDIA_DURATION)
             opened = tilia.get_timelines_state()[0]
             edit_then_undo_twice(tls)
             person.wait_for(3)
 
         assert [(seen.dialog, seen.text) for seen in person.seen] == LOOKED_FOR
+        assert length == STORED + 1.0
         assert Path(get(Get.MEDIA_PATH)) == picked
-        assert get(Get.MEDIA_DURATION) == STORED + 1.0
         assert tilia.get_timelines_state()[0] == opened
         assert not tilia.is_file_modified()
         document_id = tla.read(path).document_id
@@ -1574,8 +1617,11 @@ class TestAFileWhoseMediaIsntFoundNamedAsTiliaStarts:
     ):
         # As macOS opens a file double-clicked in the Finder, even while a dialog is
         # up. Yes, given once the second is open, is about the first: TiLiA asks
-        # nothing more about it, and loads nothing into the second.
+        # nothing more about it, and loads nothing into the second. Nor does it show
+        # the first's warnings: as for any file opened once the window has shown,
+        # opening another doesn't show them.
         first = a_file_without_its_media(in_folder(tmp_path, "first"))
+        with_a_warning(first)
         second = a_local_file(in_folder(tmp_path, "second"), length=STORED)
         times = marker_times(second)
         window = qtui.main_window
@@ -1611,8 +1657,10 @@ class TestAFileWhoseMediaIsntFoundNamedAsTiliaStarts:
         self, audio, tilia, qtui, tmp_path
     ):
         # The media picked once the second is open is the first's: TiLiA loads
-        # nothing into the second, and remembers nothing.
+        # nothing into the second, and remembers nothing. The first's warnings don't
+        # show.
         first = a_file_without_its_media(in_folder(tmp_path, "first"))
+        with_a_warning(first)
         second = a_local_file(in_folder(tmp_path, "second"), length=STORED)
         stored = stored_media_path(first)
         window = qtui.main_window
@@ -1638,6 +1686,125 @@ class TestAFileWhoseMediaIsntFoundNamedAsTiliaStarts:
         assert get(Get.MEDIA_DURATION) == _Audio.LENGTH
         document_id = tla.read(first).document_id
         assert settings.get_media_place(document_id, stored) is None
+
+    @pytest.mark.parametrize(
+        "shown, media",
+        [(False, "readable"), (True, "unreadable")],
+        ids=["hidden, media it can read", "shown, media it can't read"],
+    )
+    def test_the_audio_wave_stays_as_the_file_has_it(
+        self, audio, tilia, qtui, tls, tmp_path, monkeypatch, started, shown, media
+    ):
+        # As from the File menu, where the audio wave is built once the media has
+        # loaded: shown or hidden as the file has it, with bars if it can read the
+        # media, and nothing said if it can't. Not as media the person loads: that
+        # shows it, or hides it, saying why.
+        monkeypatch.setattr(_Audio, "LENGTH", STORED + 1.0)
+        path = a_file_without_its_media(tmp_path)
+        if shown:
+            with_the_audio_wave_shown(path)
+        picked = (
+            readable_media(tmp_path) if media == "readable" else media_to_pick(tmp_path)
+        )
+        window = qtui.main_window
+
+        with _Person(window) as person, _MediaFileDialog(person, picked):
+            open_as_tilia_starts(tilia, path)
+            window.show()
+            person.wait_for(3)
+
+        assert [(seen.dialog, seen.text) for seen in person.seen] == LOOKED_FOR
+        assert Path(get(Get.MEDIA_PATH)) == picked
+        wave = tls.get_timelines_by_type(AudioWaveTimeline)[0]
+        assert wave.get_data("is_visible") is shown
+        assert (len(wave) > 0) is (media == "readable")
+        assert started.titles == [PDF_NOT_FOUND_TITLE, MEDIA_NOT_FOUND_TITLE]
+        assert not tilia.is_file_modified()
+        assert save()
+        assert audio_wave_shown(path) is shown
+
+    def test_media_picked_within_the_tolerance_isn_t_a_change_while_the_warnings_show(
+        self, audio, tilia, qtui, tmp_path, monkeypatch
+    ):
+        # Its length is handled once the warnings are shown, as from the File menu:
+        # until then, the file is as it opened. So a file the system opens while
+        # they are shown doesn't ask to save it, and nothing changes it.
+        monkeypatch.setattr(_Audio, "LENGTH", STORED + 1.0)
+        first = a_file_without_its_media(in_folder(tmp_path, "first"))
+        with_a_warning(first)
+        before = first.read_bytes()
+        second = a_local_file(in_folder(tmp_path, "second"), length=STORED + 1.0)
+        window = qtui.main_window
+        modified_then = []
+        asked = []
+
+        def system_opens(dialog):
+            if which(dialog) == "warnings" and not asked:
+                modified_then.append(tilia.is_file_modified())
+                with Serve(Get.FROM_USER_SHOULD_SAVE_CHANGES, (True, True)) as ask:
+                    assert tilia.on_open(str(second))
+                asked.append(ask.called)
+
+        with (
+            _Person(window, hold_ms=100, on_show=system_opens) as person,
+            _MediaFileDialog(person, media_to_pick(tmp_path)),
+        ):
+            open_as_tilia_starts(tilia, first)
+            window.show()
+            person.wait_for(4)
+
+        assert [seen.dialog for seen in person.seen] == [
+            *(dialog for dialog, _ in LOOKED_FOR),
+            "warnings",
+        ]
+        assert modified_then == [False]
+        assert asked == [False]
+        assert first.read_bytes() == before
+        assert Path(tilia.file_manager.file.file_path).parent.name == "second"
+
+    def test_a_file_the_system_opens_as_the_media_picked_starts_to_load(
+        self, audio, tilia, qtui, tmp_path
+    ):
+        # Opened as TiLiA shows that the media loads, by the events it lets run: as
+        # macOS opens a file double-clicked in the Finder as the file dialog closes.
+        # The second is open as from the File menu, with its own media and its
+        # question to scale, and nothing of the first's.
+        first = a_file_without_its_media(in_folder(tmp_path, "first"))
+        with_a_warning(first)
+        stored = stored_media_path(first)
+        second = a_local_file(in_folder(tmp_path, "second"), length=STORED)
+        times = marker_times(second)
+        window = qtui.main_window
+        opened = []
+
+        def system_opens_as_it_closes():
+            QTimer.singleShot(0, lambda: opened.append(tilia.on_open(str(second))))
+
+        with (
+            _Person(window) as person,
+            _MediaFileDialog(
+                person, media_to_pick(tmp_path), system_opens_as_it_closes
+            ),
+        ):
+            open_as_tilia_starts(tilia, first)
+            window.show()
+            person.wait_for(4)
+
+        assert opened == [True]
+        assert [(seen.dialog, seen.text) for seen in person.seen] == [
+            *LOOKED_FOR,
+            ("question", scale_question(STORED, _Audio.LENGTH)),
+        ]
+        assert Path(tilia.file_manager.file.file_path).parent.name == "second"
+        assert get(Get.MEDIA_PATH) == (second.parent / "media.mp3").as_posix()
+        document_id = tla.read(first).document_id
+        assert settings.get_media_place(document_id, stored) is None
+        assert save()
+        assert stored_media_path(second) == "media.mp3"
+        assert tla.read(second).media_length == _Audio.LENGTH
+        assert marker_times(second) == pytest.approx(
+            [time * _Audio.LENGTH / STORED for time in times]
+        )
 
     def test_closing_tilia_while_it_says_the_media_isn_t_found_asks_nothing(
         self, audio, tilia, qtui, tmp_path
