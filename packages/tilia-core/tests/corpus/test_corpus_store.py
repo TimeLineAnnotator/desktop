@@ -164,6 +164,10 @@ def test_a_change_waits_for_a_running_read(filled, monkeypatch):
     assert inside.wait(PATIENCE)
     change = started(lambda: s.apply([], [rows_of(next_key, "b")]))
     waited = waits.wait(PATIENCE)
+    # A change that waits for the read stays blocked until the read ends, so
+    # this is never too short. It catches a change that waits for a while and
+    # then goes on.
+    change.join(0.3)
     # A change that has ended says why: what it raised, or the error apply
     # returned.
     failure = change.error or change.result
