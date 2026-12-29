@@ -18,12 +18,22 @@ class AudioWaveTimelineUI(TimelineUI):
         self._setup_requests()
 
     def _setup_requests(self):
-        listen(self, Post.PLAYER_URL_CHANGED, lambda _: self.timeline.refresh())
+        listen(self, Post.PLAYER_URL_CHANGED, lambda _: self.on_media_loaded())
         listen(
             self,
             Post.SETTINGS_UPDATED,
             self.on_settings_updated,
         )
+
+    def on_media_loaded(self) -> None:
+        """Media loaded: the audio wave shows it, or hides, saying so, if it can't
+        read it. Media found for the file open, which opened without it, is the
+        file's: the audio wave stays shown or hidden as the file has it, and nothing
+        is said, as when a file gives it (TimeLineAnnotator/project-management#708)."""
+        if get(Get.MEDIA_FOUND_LOADS):
+            self.timeline.load_bars()
+        else:
+            self.timeline.refresh()
 
     def on_settings_updated(self, updated_settings):
         if "audiowave_timeline" in updated_settings:

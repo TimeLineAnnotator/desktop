@@ -45,6 +45,9 @@ class Get(Enum):
     MAIN_WINDOW = auto()
     MEDIA_CURRENT_TIME = auto()
     MEDIA_DURATION = auto()
+    # Whether the media loading is that found for the file open, which opened without
+    # it as TiLiA started: what the file has stays as the file has it.
+    MEDIA_FOUND_LOADS = auto()
     MEDIA_METADATA = auto()
     MEDIA_METADATA_REQUIRED_FIELDS = auto()
     MEDIA_PATH = auto()
@@ -71,6 +74,8 @@ class Get(Enum):
     # A function to call once TiLiA's window has shown, after the dialogs waiting for
     # it to show; replies True, or False, without calling it, if the window has shown.
     WHEN_WINDOW_SHOWN = auto()
+    # Whether TiLiA's window has shown: a file named when TiLiA starts opens before.
+    WINDOW_SHOWN = auto()
     WINDOW_GEOMETRY = auto()
     WINDOW_STATE = auto()
     CURRENT_ZOOM = auto()

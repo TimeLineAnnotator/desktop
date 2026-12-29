@@ -50,6 +50,16 @@ def on_the_test_store(use_test_settings):
 
 
 @pytest.fixture(autouse=True)
+def started(qtui):
+    """TiLiA's window, shown, as it is once TiLiA has started: TiLiA asks to look for
+    the media of a file named as it starts only once its window has shown
+    (TimeLineAnnotator/project-management#708, 2 b)."""
+    qtui.main_window.show()
+    yield
+    qtui.main_window.hide()
+
+
+@pytest.fixture(autouse=True)
 def a_player_that_loads_any_media():
     # The media is never played: only where TiLiA loads it from matters.
     with patch.object(QtAudioPlayer, "_engine_load_media", return_value=True):
