@@ -1812,7 +1812,8 @@ class TestAFileWhoseMediaIsntFoundNamedAsTiliaStarts:
         # TiLiA's audio player lets events run while it waits for the media's length,
         # so a file the system opens then opens inside the load. Its question to
         # scale is asked as from the File menu, and TiLiA remembers nothing of the
-        # first's media.
+        # first's media. The player itself then holds the first's media, as from the
+        # File menu: TimeLineAnnotator/project-management#724.
         load = _Audio._engine_load_media
 
         def waits(player, media_path):
